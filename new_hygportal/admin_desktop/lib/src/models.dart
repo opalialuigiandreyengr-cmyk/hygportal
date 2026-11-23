@@ -959,7 +959,13 @@ class AdminRequestItem {
     }
 
     // Overtime
-    if (tx == 'ot' || tx == 'overtime' || (tx.contains('overtime') && !isFio && !isOb && !isUt && !isCs)) {
+    if (tx == 'ot' ||
+        tx == 'overtime' ||
+        tx.contains('pre-approval') ||
+        tx.contains('pre_approval') ||
+        tx.contains('pre-approved') ||
+        tx.contains('pre_approved') ||
+        ((tx.contains('overtime') || tx.startsWith('ot ')) && !isFio && !isOb && !isUt && !isCs)) {
       return true;
     }
 
@@ -1049,6 +1055,12 @@ class AdminRequestItem {
       return false;
     }
 
+    // If explicitly submitted as OT for Pre-Approval
+    final txLower = (transactionType ?? '').trim().toLowerCase();
+    if (txLower.contains('pre-approval') || txLower.contains('pre_approval')) {
+      return true;
+    }
+
     // If request contains an Event or Activity (e.g. DYC, Caibiran Grand Opening)
     final r = (reason ?? '').trim().toLowerCase();
     if (RegExp(r'(?:^|[\s\[(])(event|activity):', caseSensitive: false).hasMatch(r)) {
@@ -1091,6 +1103,10 @@ class AdminRequestItem {
     return false;
   }
 
+  bool get hasAnyApprovedStep => approvalSummary.any(
+        (a) => (a['status'] ?? '').toString().toLowerCase().trim() == 'approved',
+      );
+
   String get statusLabel {
     final s = status.toLowerCase().trim();
     if (s == 'validated') return 'Validated';
@@ -1099,11 +1115,8 @@ class AdminRequestItem {
     if (isAutoApprovedBirthdayGrant) {
       return 'Approved';
     }
-    if (isPreApprovedStatus) {
-      return 'Pre-approved';
-    }
-    if (s == 'pre_approved' || s == 'pre-approved') {
-      return 'Pre-approved';
+    if (isPreApprovedStatus || s == 'pre_approved' || s == 'pre-approved') {
+      return hasAnyApprovedStep ? 'Pre-approved' : 'Pending';
     }
     if (s == 'pending') return 'Pending';
     if (s == 'approved') return 'Approved';
@@ -2127,6 +2140,56 @@ class AwardedBadgeRecord {
   final DateTime awardedAt;
   final String note;
   final int pointsAwarded;
+}
+
+class BadgeAwardRequisition {
+  BadgeAwardRequisition({
+    required this.id,
+    this.badgeId,
+    required this.badgeTitle,
+    required this.badgeIcon,
+    this.customImagePath,
+    this.badgeIconBgColor = const Color(0xFFFEF3C7),
+    this.badgeIconColor = const Color(0xFFD97706),
+    this.points = 0,
+    required this.employeeId,
+    required this.employeeName,
+    this.employeeDepartment = 'General',
+    this.employeeAvatarColor = const Color(0xFF2563EB),
+    this.employeePhotoUrl,
+    this.requestedById,
+    required this.requestedByName,
+    this.requestedByRole,
+    this.reason = '',
+    this.status = 'pending',
+    this.reviewedBy,
+    this.reviewedAt,
+    this.reviewNote,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String? badgeId;
+  final String badgeTitle;
+  final IconData badgeIcon;
+  final String? customImagePath;
+  final Color badgeIconBgColor;
+  final Color badgeIconColor;
+  final int points;
+  final String employeeId;
+  final String employeeName;
+  final String employeeDepartment;
+  final Color employeeAvatarColor;
+  final String? employeePhotoUrl;
+  final String? requestedById;
+  final String requestedByName;
+  final String? requestedByRole;
+  final String reason;
+  String status; // 'pending', 'approved', 'rejected'
+  String? reviewedBy;
+  DateTime? reviewedAt;
+  String? reviewNote;
+  final DateTime createdAt;
 }
 
 // ==========================================

@@ -128,6 +128,9 @@ class AdminLoginSession {
 class EmployeeDirectoryService {
   static final _client = Supabase.instance.client;
   static List<EmployeePreview>? _cachedEmployees;
+
+  static List<EmployeePreview>? get cachedEmployees =>
+      _cachedEmployees != null ? List<EmployeePreview>.from(_cachedEmployees!) : null;
   static DateTime? _lastFetchTime;
   static Future<List<EmployeePreview>>? _inFlightFetch;
 
@@ -5713,6 +5716,7 @@ class RewardService {
             stocks: (map['stocks'] as num?)?.toInt() ?? 0,
             pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
             status: map['status']?.toString() ?? 'Active',
+            imageUrl: map['image_url']?.toString(),
             createdAt: map['created_at'] != null
                 ? DateTime.tryParse(map['created_at'].toString())
                 : null,
@@ -5725,14 +5729,60 @@ class RewardService {
     }
   }
 
+  static const String rewardImagesBucket = 'reward-images';
+
+  static Future<String?> _ensureRemoteRewardImageUrl(
+    String key,
+    String? rawPath,
+  ) async {
+    final trimmed = rawPath?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    final file = File(trimmed);
+    if (!file.existsSync()) return trimmed;
+    final bytes = await file.readAsBytes();
+    final fileName = trimmed.split(RegExp(r'[/\\]')).last;
+    final dotIdx = fileName.lastIndexOf('.');
+    final ext = (dotIdx != -1 && dotIdx < fileName.length - 1)
+        ? fileName.substring(dotIdx + 1).toLowerCase()
+        : 'png';
+    final contentType = switch (ext) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      _ => 'image/png',
+    };
+    final safeKey = key.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final path = 'rewards/$safeKey/${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+    await _client.storage.from(rewardImagesBucket).uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(
+            upsert: true,
+            contentType: contentType,
+            cacheControl: '3600',
+          ),
+        );
+
+    return _client.storage.from(rewardImagesBucket).getPublicUrl(path);
+  }
+
   static Future<RewardItem?> createReward({
     required String productName,
     required int stocks,
     required int pointsValue,
     String status = 'Active',
+    String? imageUrl,
   }) async {
     invalidateCache();
     try {
+      final remoteImageUrl = await _ensureRemoteRewardImageUrl(
+        productName,
+        imageUrl,
+      );
       final response = await _client.rpc(
         'admin_create_reward',
         params: {
@@ -5740,6 +5790,7 @@ class RewardService {
           'p_stocks': stocks,
           'p_points_value': pointsValue,
           'p_status': status,
+          'p_image_url': remoteImageUrl,
         },
       );
       if (response is List && response.isNotEmpty) {
@@ -5750,6 +5801,7 @@ class RewardService {
           stocks: (map['stocks'] as num?)?.toInt() ?? 0,
           pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
           status: map['status']?.toString() ?? 'Active',
+          imageUrl: map['image_url']?.toString() ?? remoteImageUrl,
           createdAt: map['created_at'] != null
               ? DateTime.tryParse(map['created_at'].toString())
               : null,
@@ -5767,9 +5819,11 @@ class RewardService {
     required int stocks,
     required int pointsValue,
     String status = 'Active',
+    String? imageUrl,
   }) async {
     invalidateCache();
     try {
+      final remoteImageUrl = await _ensureRemoteRewardImageUrl(id, imageUrl);
       final response = await _client.rpc(
         'admin_update_reward',
         params: {
@@ -5778,6 +5832,7 @@ class RewardService {
           'p_stocks': stocks,
           'p_points_value': pointsValue,
           'p_status': status,
+          'p_image_url': remoteImageUrl,
         },
       );
       if (response is List && response.isNotEmpty) {
@@ -5788,6 +5843,7 @@ class RewardService {
           stocks: (map['stocks'] as num?)?.toInt() ?? 0,
           pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
           status: map['status']?.toString() ?? 'Active',
+          imageUrl: map['image_url']?.toString() ?? remoteImageUrl,
           createdAt: map['created_at'] != null
               ? DateTime.tryParse(map['created_at'].toString())
               : null,
@@ -5808,6 +5864,185 @@ class RewardService {
       );
       return response == true;
     } catch (_) {
+      return false;
+    }
+  }
+}
+
+class RewardRedemptionService {
+  static final _client = Supabase.instance.client;
+  static List<RedemptionRequestRecord>? _cachedRedemptions;
+  static DateTime? _lastFetched;
+  static const Duration _dedupingInterval = Duration(minutes: 5);
+
+  static List<RedemptionRequestRecord>? get cachedRedemptions =>
+      _cachedRedemptions != null
+          ? List<RedemptionRequestRecord>.from(_cachedRedemptions!)
+          : null;
+
+  static bool get hasValidCache =>
+      _cachedRedemptions != null &&
+      _lastFetched != null &&
+      DateTime.now().difference(_lastFetched!) < _dedupingInterval;
+
+  static void invalidateCache() {
+    _cachedRedemptions = null;
+    _lastFetched = null;
+  }
+
+  static String _normalizeStatus(String? raw) {
+    switch ((raw ?? 'pending').trim().toLowerCase()) {
+      case 'approved':
+        return 'Approved';
+      case 'rejected':
+        return 'Rejected';
+      default:
+        return 'Pending';
+    }
+  }
+
+  static String _initialsForName(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return 'EM';
+    if (parts.length == 1) {
+      return parts.first.substring(0, parts.first.length >= 2 ? 2 : 1).toUpperCase();
+    }
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  static String _formatRedeemedDate(String? iso) {
+    if (iso == null || iso.trim().isEmpty) return '—';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return iso;
+    final ph = dt.toUtc().add(const Duration(hours: 8));
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final h24 = ph.hour;
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    final h12 = h24 == 0 ? 12 : (h24 > 12 ? h24 - 12 : h24);
+    final min = ph.minute.toString().padLeft(2, '0');
+    return '${months[ph.month - 1]} ${ph.day}, ${ph.year} • $h12:$min $period';
+  }
+
+  static Future<List<RedemptionRequestRecord>> loadRedemptions({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && hasValidCache) {
+      return List<RedemptionRequestRecord>.from(_cachedRedemptions!);
+    }
+    try {
+      dynamic rows;
+      try {
+        rows = await _client.rpc('admin_get_reward_redemptions');
+      } catch (_) {
+        rows = await _client
+            .from('reward_redemptions')
+            .select()
+            .order('redeemed_at', ascending: false);
+      }
+
+      final list = <RedemptionRequestRecord>[];
+      if (rows is List) {
+        for (final raw in rows) {
+          if (raw is! Map) continue;
+          final m = Map<String, dynamic>.from(raw);
+          final id = m['id']?.toString() ?? '';
+          final empName = (m['employee_name']?.toString() ?? '').trim();
+          final displayName = empName.isNotEmpty ? empName : 'Employee';
+          final status = _normalizeStatus(m['status']?.toString());
+          list.add(
+            RedemptionRequestRecord(
+              id: id,
+              employeeName: displayName,
+              department: (m['department']?.toString() ?? '').trim().isNotEmpty
+                  ? m['department'].toString().trim()
+                  : 'General',
+              itemName: (m['reward_name']?.toString() ?? '').trim().isNotEmpty
+                  ? m['reward_name'].toString().trim()
+                  : 'Reward Item',
+              category: (m['category']?.toString() ?? '').trim().isNotEmpty
+                  ? m['category'].toString().trim()
+                  : 'General',
+              pointsCost: (m['points_cost'] as num?)?.toInt() ?? 0,
+              dateRequested: _formatRedeemedDate(m['redeemed_at']?.toString()),
+              status: status,
+              notes: m['notes']?.toString() ?? '',
+              avatarInitials: _initialsForName(displayName),
+            ),
+          );
+        }
+      }
+
+      _cachedRedemptions = List<RedemptionRequestRecord>.from(list);
+      _lastFetched = DateTime.now();
+      return list;
+    } catch (e) {
+      debugPrint('Error loading reward redemptions: $e');
+      if (_cachedRedemptions != null) {
+        return List<RedemptionRequestRecord>.from(_cachedRedemptions!);
+      }
+      return [];
+    }
+  }
+
+  static Future<bool> updateRedemptionStatus({
+    required String id,
+    required String status,
+    String? notes,
+  }) async {
+    invalidateCache();
+    RewardService.invalidateCache();
+    final dbStatus = status.trim().toLowerCase();
+    try {
+      final res = await _client.rpc(
+        'admin_update_reward_redemption_status',
+        params: {
+          'p_redemption_id': id,
+          'p_status': dbStatus,
+          'p_notes': notes,
+        },
+      );
+      return res == true;
+    } catch (e) {
+      debugPrint('RPC admin_update_reward_redemption_status fallback: $e');
+      try {
+        await _client
+            .from('reward_redemptions')
+            .update({
+              'status': dbStatus,
+              if (notes != null) 'notes': notes,
+              'reviewed_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', id);
+        return true;
+      } catch (err) {
+        debugPrint('Direct update reward_redemptions error: $err');
+        return false;
+      }
+    }
+  }
+
+  static Future<bool> deleteRedemption(String id) async {
+    invalidateCache();
+    try {
+      final res = await _client.rpc(
+        'admin_delete_reward_redemption',
+        params: {'p_redemption_id': id},
+      );
+      if (res == true) return true;
+    } catch (_) {}
+    try {
+      await _client.from('reward_redemptions').delete().eq('id', id);
+      return true;
+    } catch (e) {
+      debugPrint('Error deleting reward redemption: $e');
       return false;
     }
   }
@@ -5876,13 +6111,31 @@ class BadgesDatabaseService {
   static DateTime? _badgesLastFetched;
   static List<AwardedBadgeRecord>? _cachedAwardedHistory;
   static DateTime? _historyLastFetched;
+  static List<BadgeAwardRequisition>? _cachedRequisitions;
+  static DateTime? _requisitionsLastFetched;
   static const Duration _dedupingInterval = Duration(minutes: 5);
+
+  static List<BadgeItem>? get cachedBadges =>
+      _cachedBadges != null ? List<BadgeItem>.from(_cachedBadges!) : null;
+
+  static List<AwardedBadgeRecord>? get cachedAwardedHistory =>
+      _cachedAwardedHistory != null ? List<AwardedBadgeRecord>.from(_cachedAwardedHistory!) : null;
+
+  static List<BadgeAwardRequisition>? get cachedRequisitions =>
+      _cachedRequisitions != null ? List<BadgeAwardRequisition>.from(_cachedRequisitions!) : null;
+
+  static bool get hasValidCache =>
+      _cachedBadges != null &&
+      _badgesLastFetched != null &&
+      DateTime.now().difference(_badgesLastFetched!) < _dedupingInterval;
 
   static void invalidateCache() {
     _cachedBadges = null;
     _badgesLastFetched = null;
     _cachedAwardedHistory = null;
     _historyLastFetched = null;
+    _cachedRequisitions = null;
+    _requisitionsLastFetched = null;
   }
 
   // 1. FETCH BADGES CATALOG FROM SUPABASE
@@ -5972,10 +6225,68 @@ class BadgesDatabaseService {
     }
   }
 
+  static const String badgeIconsBucket = 'badge-icons';
+
+  static Future<String> uploadBadgeIcon({
+    required String badgeId,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final dotIdx = fileName.lastIndexOf('.');
+    final ext = (dotIdx != -1 && dotIdx < fileName.length - 1)
+        ? fileName.substring(dotIdx + 1).toLowerCase()
+        : 'png';
+    final contentType = switch (ext) {
+      'png' => 'image/png',
+      'svg' => 'image/svg+xml',
+      'webp' => 'image/webp',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      _ => 'image/png',
+    };
+    final path =
+        'badges/$badgeId/${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+    await _client.storage.from(badgeIconsBucket).uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(
+            upsert: true,
+            contentType: contentType,
+            cacheControl: '3600',
+          ),
+        );
+
+    return _client.storage.from(badgeIconsBucket).getPublicUrl(path);
+  }
+
+  static Future<String?> _ensureRemoteBadgeIconUrl(
+    String id,
+    String? rawPath,
+  ) async {
+    final trimmed = rawPath?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    final file = File(trimmed);
+    if (!file.existsSync()) return trimmed;
+    final bytes = await file.readAsBytes();
+    final fileName = trimmed.split(RegExp(r'[/\\]')).last;
+    return uploadBadgeIcon(badgeId: id, bytes: bytes, fileName: fileName);
+  }
+
   // 3. SAVE / UPDATE BADGE TEMPLATE IN SUPABASE
   static Future<void> saveBadge(BadgeItem badge) async {
     invalidateCache();
     try {
+      final remoteUrl = await _ensureRemoteBadgeIconUrl(
+        badge.id,
+        badge.customImagePath,
+      );
+      if (remoteUrl != null) {
+        badge.customImagePath = remoteUrl;
+      }
+
       final payload = {
         'id': badge.id,
         'title': badge.title,
@@ -6000,12 +6311,16 @@ class BadgesDatabaseService {
   static Future<void> saveAwardedRecord(AwardedBadgeRecord record) async {
     invalidateCache();
     try {
+      final remoteIconUrl = await _ensureRemoteBadgeIconUrl(
+        record.badgeId,
+        record.customImagePath,
+      );
       final payload = <String, dynamic>{
         'id': record.id,
         'badge_id': record.badgeId,
         'badge_title': record.badgeTitle,
         'badge_icon': iconToString(record.badgeIcon),
-        'custom_image_path': record.customImagePath,
+        'custom_image_path': remoteIconUrl ?? record.customImagePath,
         'badge_icon_bg_color': colorToHex(record.badgeIconBgColor),
         'badge_icon_color': colorToHex(record.badgeIconColor),
         'employee_id': record.employeeId,
@@ -6044,8 +6359,121 @@ class BadgesDatabaseService {
           await _client.from('badges').update({'awarded_count': count + 1}).eq('id', record.badgeId);
         }
       }
+
+      // Add badge points to employee's HYG point account & transaction log
+      await _adjustEmployeePointsForBadge(
+        employeeId: record.employeeId,
+        pointsDelta: record.pointsAwarded,
+        reason: 'Badge Awarded: ${record.badgeTitle}',
+      );
     } catch (e) {
       debugPrint('Error saving awarded badge record to Supabase: $e');
+    }
+  }
+
+  static Future<void> _adjustEmployeePointsForBadge({
+    required String employeeId,
+    required int pointsDelta,
+    required String reason,
+  }) async {
+    final empId = employeeId.trim();
+    if (empId.isEmpty || pointsDelta == 0) return;
+
+    try {
+      final existingAcc = await _client
+          .from('user_hyg_point_accounts')
+          .select('id, balance, user_profile_id, auth_user_id, employee_id')
+          .or('employee_id.eq.$empId,user_profile_id.eq.$empId,auth_user_id.eq.$empId')
+          .limit(1)
+          .maybeSingle();
+
+      if (existingAcc != null && existingAcc['id'] != null) {
+        final accId = existingAcc['id'].toString();
+        try {
+          await _client.rpc(
+            'admin_adjust_points',
+            params: {
+              'p_account_id': accId,
+              'p_points_delta': pointsDelta,
+              'p_reason': reason,
+            },
+          );
+          return;
+        } catch (_) {
+          final currentBal =
+              (num.tryParse(existingAcc['balance']?.toString() ?? '0') ?? 0)
+                  .toInt();
+          final newBalance = (currentBal + pointsDelta).clamp(0, 9999999);
+          await _client
+              .from('user_hyg_point_accounts')
+              .update({
+                'balance': newBalance,
+                'updated_at': DateTime.now().toIso8601String(),
+              })
+              .eq('id', accId);
+
+          await _client.from('user_hyg_point_transactions').insert({
+            'account_id': accId,
+            'source': pointsDelta >= 0 ? 'Badge Award' : 'Badge Revoked',
+            'points': pointsDelta.abs(),
+            'status': 'released',
+            'note': reason,
+            if (existingAcc['user_profile_id'] != null)
+              'user_profile_id': existingAcc['user_profile_id'],
+            if (existingAcc['auth_user_id'] != null)
+              'auth_user_id': existingAcc['auth_user_id'],
+            if (existingAcc['employee_id'] != null)
+              'employee_id': existingAcc['employee_id'],
+          });
+          return;
+        }
+      }
+
+      if (pointsDelta <= 0) return;
+
+      // Create point account for employee if none exists yet
+      Map<String, dynamic>? profileRow;
+      try {
+        profileRow = await _client
+            .from('user_profiles')
+            .select('id, auth_user_id')
+            .eq('employee_id', empId)
+            .limit(1)
+            .maybeSingle();
+      } catch (_) {}
+
+      final insertData = <String, dynamic>{
+        'employee_id': empId,
+        'balance': pointsDelta,
+        if (profileRow != null && profileRow['id'] != null)
+          'user_profile_id': profileRow['id'],
+        if (profileRow != null && profileRow['auth_user_id'] != null)
+          'auth_user_id': profileRow['auth_user_id'],
+      };
+
+      final newAcc = await _client
+          .from('user_hyg_point_accounts')
+          .insert(insertData)
+          .select('id, user_profile_id, auth_user_id, employee_id')
+          .maybeSingle();
+
+      if (newAcc != null && newAcc['id'] != null) {
+        await _client.from('user_hyg_point_transactions').insert({
+          'account_id': newAcc['id'],
+          'source': 'Badge Award',
+          'points': pointsDelta,
+          'status': 'released',
+          'note': reason,
+          if (newAcc['user_profile_id'] != null)
+            'user_profile_id': newAcc['user_profile_id'],
+          if (newAcc['auth_user_id'] != null)
+            'auth_user_id': newAcc['auth_user_id'],
+          if (newAcc['employee_id'] != null)
+            'employee_id': newAcc['employee_id'],
+        });
+      }
+    } catch (e) {
+      debugPrint('Error adjusting employee points for badge: $e');
     }
   }
 
@@ -6079,6 +6507,13 @@ class BadgesDatabaseService {
             'p_badge_ids': badgeIds,
           },
         );
+        for (final badge in selectedBadges) {
+          await _adjustEmployeePointsForBadge(
+            employeeId: employeeId,
+            pointsDelta: badge.points,
+            reason: 'Badge Awarded: ${badge.title}',
+          );
+        }
         return;
       } catch (rpcErr) {
         debugPrint('RPC award_multiple_badges_to_employee fallback: $rpcErr');
@@ -6126,10 +6561,160 @@ class BadgesDatabaseService {
   static Future<void> deleteAwardedRecord(String recordId) async {
     invalidateCache();
     try {
+      final existing = await _client
+          .from('awarded_badges')
+          .select('employee_id, badge_title, points_awarded')
+          .eq('id', recordId)
+          .maybeSingle();
+
       await _client.from('awarded_badges').delete().eq('id', recordId);
+
+      if (existing != null) {
+        final empId = existing['employee_id']?.toString() ?? '';
+        final title = existing['badge_title']?.toString() ?? 'Badge';
+        final pts = (existing['points_awarded'] as num?)?.toInt() ?? 0;
+        if (empId.isNotEmpty && pts > 0) {
+          await _adjustEmployeePointsForBadge(
+            employeeId: empId,
+            pointsDelta: -pts,
+            reason: 'Badge Revoked: $title',
+          );
+        }
+      }
     } catch (e) {
       debugPrint('Error deleting awarded badge record from Supabase: $e');
     }
+  }
+
+  // 8. LOAD AWARD REQUISITIONS FROM SUPABASE
+  static Future<List<BadgeAwardRequisition>> loadAwardRequisitions({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh &&
+        _cachedRequisitions != null &&
+        _requisitionsLastFetched != null &&
+        DateTime.now().difference(_requisitionsLastFetched!) <
+            _dedupingInterval) {
+      return List<BadgeAwardRequisition>.from(_cachedRequisitions!);
+    }
+    try {
+      final List<dynamic> response = await _client
+          .from('badge_award_requisitions')
+          .select()
+          .order('created_at', ascending: false);
+
+      final list = response.map((map) {
+        final m = map as Map<String, dynamic>;
+        return BadgeAwardRequisition(
+          id: m['id']?.toString() ?? '',
+          badgeId: m['badge_id']?.toString(),
+          badgeTitle: m['badge_title']?.toString() ?? 'Badge',
+          badgeIcon: parseIcon(m['badge_icon']?.toString() ?? 'star'),
+          customImagePath: m['custom_image_path']?.toString(),
+          badgeIconBgColor: parseColor(
+            m['badge_icon_bg_color']?.toString() ?? '',
+            const Color(0xFFFEF3C7),
+          ),
+          badgeIconColor: parseColor(
+            m['badge_icon_color']?.toString() ?? '',
+            const Color(0xFFD97706),
+          ),
+          points: (m['points'] as num?)?.toInt() ?? 0,
+          employeeId: m['employee_id']?.toString() ?? '',
+          employeeName: m['employee_name']?.toString() ?? 'Employee',
+          employeeDepartment:
+              m['employee_department']?.toString() ?? 'General',
+          employeeAvatarColor: parseColor(
+            m['employee_avatar_color']?.toString() ?? '',
+            const Color(0xFF2563EB),
+          ),
+          employeePhotoUrl: m['employee_photo_url']?.toString(),
+          requestedById: m['requested_by_id']?.toString(),
+          requestedByName:
+              m['requested_by_name']?.toString() ?? 'Manager',
+          requestedByRole: m['requested_by_role']?.toString(),
+          reason: m['reason']?.toString() ?? '',
+          status: m['status']?.toString() ?? 'pending',
+          reviewedBy: m['reviewed_by']?.toString(),
+          reviewedAt: m['reviewed_at'] != null
+              ? DateTime.tryParse(m['reviewed_at'].toString())
+              : null,
+          reviewNote: m['review_note']?.toString(),
+          createdAt: DateTime.tryParse(m['created_at']?.toString() ?? '') ??
+              DateTime.now(),
+        );
+      }).toList();
+
+      _cachedRequisitions = List<BadgeAwardRequisition>.from(list);
+      _requisitionsLastFetched = DateTime.now();
+      return list;
+    } catch (e) {
+      debugPrint('Error loading badge award requisitions: $e');
+      if (_cachedRequisitions != null) {
+        return List<BadgeAwardRequisition>.from(_cachedRequisitions!);
+      }
+      return [];
+    }
+  }
+
+  // 9. APPROVE AWARD REQUISITION (UPDATES STATUS + AWARDS BADGE & POINTS)
+  static Future<AwardedBadgeRecord> approveAwardRequisition(
+    BadgeAwardRequisition req, {
+    String reviewedBy = 'Super Admin',
+  }) async {
+    invalidateCache();
+    final now = DateTime.now();
+    await _client
+        .from('badge_award_requisitions')
+        .update({
+          'status': 'approved',
+          'reviewed_by': reviewedBy,
+          'reviewed_at': now.toIso8601String(),
+          'updated_at': now.toIso8601String(),
+        })
+        .eq('id', req.id);
+
+    final record = AwardedBadgeRecord(
+      id: 'awd_${now.millisecondsSinceEpoch}_${req.badgeId ?? req.id}',
+      badgeId: req.badgeId ?? '',
+      badgeTitle: req.badgeTitle,
+      badgeIcon: req.badgeIcon,
+      customImagePath: req.customImagePath,
+      badgeIconBgColor: req.badgeIconBgColor,
+      badgeIconColor: req.badgeIconColor,
+      employeeId: req.employeeId,
+      employeeName: req.employeeName,
+      employeeDepartment: req.employeeDepartment,
+      employeeAvatarColor: req.employeeAvatarColor,
+      employeePhotoUrl: req.employeePhotoUrl,
+      awardedBy: '${req.requestedByName} (Approved by $reviewedBy)',
+      awardedAt: now,
+      note: req.reason,
+      pointsAwarded: req.points,
+    );
+
+    await saveAwardedRecord(record);
+    return record;
+  }
+
+  // 10. REJECT AWARD REQUISITION
+  static Future<void> rejectAwardRequisition(
+    BadgeAwardRequisition req, {
+    String reviewedBy = 'Super Admin',
+    String? reviewNote,
+  }) async {
+    invalidateCache();
+    final now = DateTime.now();
+    await _client
+        .from('badge_award_requisitions')
+        .update({
+          'status': 'rejected',
+          'reviewed_by': reviewedBy,
+          'reviewed_at': now.toIso8601String(),
+          'review_note': reviewNote,
+          'updated_at': now.toIso8601String(),
+        })
+        .eq('id', req.id);
   }
 }
 

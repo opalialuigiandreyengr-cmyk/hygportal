@@ -244,6 +244,7 @@ class RewardItem {
     required this.stocks,
     required this.pointsValue,
     this.status = 'Active',
+    this.imageUrl,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -252,7 +253,59 @@ class RewardItem {
   int stocks;
   int pointsValue;
   String status;
+  String? imageUrl;
   final DateTime createdAt;
+}
+
+Widget _buildRewardThumbnail(String? imageUrl, {double size = 32, double radius = 6}) {
+  final trimmed = imageUrl?.trim();
+  if (trimmed != null && trimmed.isNotEmpty) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.network(
+          trimmed,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(radius),
+            ),
+            child: Icon(Icons.card_giftcard, color: HygColors.goldStrong, size: size * 0.56),
+          ),
+        ),
+      );
+    }
+    final file = File(trimmed);
+    if (file.existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.file(
+          file,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+  }
+  return Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: const Color(0xFFFEF3C7),
+      borderRadius: BorderRadius.circular(radius),
+    ),
+    child: Icon(
+      Icons.card_giftcard,
+      color: HygColors.goldStrong,
+      size: size * 0.56,
+    ),
+  );
 }
 
 class RewardsPanel extends StatelessWidget {
@@ -489,19 +542,7 @@ class _RewardRow extends StatelessWidget {
             flex: 4,
             child: Row(
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Icon(
-                    Icons.card_giftcard,
-                    color: HygColors.goldStrong,
-                    size: 18,
-                  ),
-                ),
+                _buildRewardThumbnail(reward.imageUrl),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -671,6 +712,9 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
   String _selectedProduct = 'Select product';
   List<InventoryProductItem> _inventoryProducts = [];
   bool _isLoadingProducts = true;
+  String? _selectedImagePath;
+  bool _isUploadHovered = false;
+  bool _isSubmitting = false;
   String? _error;
 
   @override
@@ -681,8 +725,24 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
       _selectedProduct = r.productName;
       _stocksController.text = r.stocks.toString();
       _pointsValueController.text = r.pointsValue.toString();
+      _selectedImagePath = r.imageUrl;
     }
     _loadInventoryProducts();
+  }
+
+  Future<void> _pickRewardImage() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+        allowMultiple: false,
+      );
+      if (result != null && result.files.isNotEmpty && result.files.single.path != null) {
+        setState(() {
+          _selectedImagePath = result.files.single.path!;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadInventoryProducts() async {
@@ -725,7 +785,11 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
       return;
     }
 
-    setState(() => _error = null);
+    if (_isSubmitting) return;
+    setState(() {
+      _error = null;
+      _isSubmitting = true;
+    });
 
     try {
       RewardItem? result;
@@ -734,6 +798,7 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
           productName: _selectedProduct,
           stocks: stocks,
           pointsValue: points,
+          imageUrl: _selectedImagePath,
         );
       } else {
         result = await RewardService.updateReward(
@@ -742,6 +807,7 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
           stocks: stocks,
           pointsValue: points,
           status: widget.reward!.status,
+          imageUrl: _selectedImagePath,
         );
       }
 
@@ -759,6 +825,7 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
       stocks: stocks,
       pointsValue: points,
       status: widget.reward?.status ?? 'Active',
+      imageUrl: _selectedImagePath,
     );
     Navigator.of(context).pop(fallbackItem);
   }
@@ -847,17 +914,107 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
               ),
             ),
             const SizedBox(height: 8),
-            SearchableProductDropdown(
-              products: _inventoryProducts,
-              isLoading: _isLoadingProducts,
-              onSelected: (selected) {
-                setState(() {
-                  _selectedProduct = selected.itemName;
-                  final pointsVal = selected.price.round();
-                  _pointsValueController.text = pointsVal.toString();
-                  _error = null;
-                });
-              },
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: SearchableProductDropdown(
+                    products: _inventoryProducts,
+                    isLoading: _isLoadingProducts,
+                    onSelected: (selected) {
+                      setState(() {
+                        _selectedProduct = selected.itemName;
+                        final pointsVal = selected.price.round();
+                        _pointsValueController.text = pointsVal.toString();
+                        _error = null;
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (_selectedImagePath != null && _selectedImagePath!.trim().isNotEmpty)
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      InkWell(
+                        onTap: _pickRewardImage,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: HygColors.ink, width: 1.8),
+                          ),
+                          child: Center(
+                            child: _buildRewardThumbnail(
+                              _selectedImagePath,
+                              size: 42,
+                              radius: 8,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: -4,
+                        right: -4,
+                        child: InkWell(
+                          onTap: () => setState(() => _selectedImagePath = null),
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFEF4444),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close, size: 11, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  MouseRegion(
+                    onEnter: (_) => setState(() => _isUploadHovered = true),
+                    onExit: (_) => setState(() => _isUploadHovered = false),
+                    cursor: SystemMouseCursors.click,
+                    child: InkWell(
+                      onTap: _pickRewardImage,
+                      borderRadius: BorderRadius.circular(10),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: _isUploadHovered ? const Color(0xFFF1F5F9) : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _isUploadHovered ? HygColors.ink : const Color(0xFFCBD5E1),
+                            width: _isUploadHovered ? 1.8 : 1.2,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.add_photo_alternate_outlined,
+                              size: 18,
+                              color: _isUploadHovered ? HygColors.ink : const Color(0xFF64748B),
+                            ),
+                            Text(
+                              'Image',
+                              style: TextStyle(
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w600,
+                                color: _isUploadHovered ? HygColors.ink : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 18),
             Row(

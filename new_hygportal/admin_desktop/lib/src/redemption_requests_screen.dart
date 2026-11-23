@@ -52,83 +52,42 @@ class _RedemptionRequestsScreenState extends State<RedemptionRequestsScreen> {
   String _selectedCategory = 'All Categories';
   final TextEditingController _searchController = TextEditingController();
 
-  late List<RedemptionRequestRecord> _requests;
+  List<RedemptionRequestRecord> _requests = [];
+  bool _isLoading = false;
 
   @override
   void initState() {
     super.initState();
-    _requests = [
-      RedemptionRequestRecord(
-        id: 'RED-2026-089',
-        employeeName: 'Luigi Andrey',
-        department: 'Store Ops - Branch 04',
-        itemName: 'SM Gift Pass ₱1,000',
-        category: 'Gift Certificates',
-        pointsCost: 5000,
-        dateRequested: 'Aug 26, 2026 • 2:45 PM',
-        status: 'Pending',
-        notes: 'Delivery requested at Branch 04 Admin Office.',
-        avatarInitials: 'LA',
-        avatarBgColor: const Color(0xFFFEF3C7),
-        avatarTextColor: const Color(0xFFD97706),
-      ),
-      RedemptionRequestRecord(
-        id: 'RED-2026-088',
-        employeeName: 'Ana Reyes',
-        department: 'HR & Finance',
-        itemName: 'Wireless Noise-Canceling Earbuds',
-        category: 'Electronics',
-        pointsCost: 8500,
-        dateRequested: 'Aug 25, 2026 • 11:10 AM',
-        status: 'Approved',
-        notes: 'Approved by HR Director. Item ordered via vendor.',
-        avatarInitials: 'AR',
-        avatarBgColor: const Color(0xFFFEE2E2),
-        avatarTextColor: const Color(0xFFDC2626),
-      ),
-      RedemptionRequestRecord(
-        id: 'RED-2026-085',
-        employeeName: 'Juan Dela Cruz',
-        department: 'Sales Department',
-        itemName: 'Starbucks Tumbler & ₱500 Voucher',
-        category: 'Vouchers',
-        pointsCost: 3200,
-        dateRequested: 'Aug 24, 2026 • 4:20 PM',
-        status: 'Approved',
-        notes: 'Claimed in person by employee at HQ.',
-        avatarInitials: 'JD',
-        avatarBgColor: const Color(0xFFE0E7FF),
-        avatarTextColor: const Color(0xFF4338CA),
-      ),
-      RedemptionRequestRecord(
-        id: 'RED-2026-081',
-        employeeName: 'Maria Santos',
-        department: 'Logistics & Warehouse',
-        itemName: 'Extra Paid Day Off Voucher',
-        category: 'Perks & Leaves',
-        pointsCost: 10000,
-        dateRequested: 'Aug 22, 2026 • 9:15 AM',
-        status: 'Pending',
-        notes: 'Subject to department head schedule clearance.',
-        avatarInitials: 'MS',
-        avatarBgColor: const Color(0xFFDCFCE7),
-        avatarTextColor: const Color(0xFF15803D),
-      ),
-      RedemptionRequestRecord(
-        id: 'RED-2026-079',
-        employeeName: 'Mark Tan',
-        department: 'IT Support',
-        itemName: 'GrabFood ₱500 E-Voucher',
-        category: 'Vouchers',
-        pointsCost: 2500,
-        dateRequested: 'Aug 20, 2026 • 1:30 PM',
-        status: 'Rejected',
-        notes: 'Insufficient active point balance at time of review.',
-        avatarInitials: 'MT',
-        avatarBgColor: const Color(0xFFF3E8FF),
-        avatarTextColor: const Color(0xFF7E22CE),
-      ),
-    ];
+    final cached = RewardRedemptionService.cachedRedemptions;
+    if (cached != null) {
+      _requests = cached;
+      if (!RewardRedemptionService.hasValidCache) {
+        _loadRedemptions();
+      }
+    } else {
+      _loadRedemptions();
+    }
+  }
+
+  Future<void> _loadRedemptions({bool forceRefresh = false}) async {
+    if (_requests.isEmpty && mounted) {
+      setState(() => _isLoading = true);
+    }
+    try {
+      final list = await RewardRedemptionService.loadRedemptions(
+        forceRefresh: forceRefresh,
+      );
+      if (mounted) {
+        setState(() {
+          _requests = list;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   @override
@@ -153,18 +112,31 @@ class _RedemptionRequestsScreenState extends State<RedemptionRequestsScreen> {
     }).toList();
   }
 
-  void _updateStatus(RedemptionRequestRecord request, String newStatus) {
-    setState(() {
-      request.status = newStatus;
-    });
+  Future<void> _updateStatus(RedemptionRequestRecord request, String newStatus) async {
+    final ok = await RewardRedemptionService.updateRedemptionStatus(
+      id: request.id,
+      status: newStatus,
+    );
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        request.status = newStatus;
+      });
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Request ${request.id} status updated to "$newStatus"'),
-        backgroundColor: newStatus == 'Approved'
-            ? const Color(0xFF15803D)
-            : newStatus == 'Rejected'
-                ? const Color(0xFFB91C1C)
-                : const Color(0xFF1D4ED8),
+        content: Text(
+          ok
+              ? 'Request status updated to "$newStatus"'
+              : 'Failed to update redemption request status.',
+        ),
+        backgroundColor: !ok
+            ? const Color(0xFFB91C1C)
+            : (newStatus == 'Approved'
+                ? const Color(0xFF15803D)
+                : newStatus == 'Rejected'
+                    ? const Color(0xFFB91C1C)
+                    : const Color(0xFF1D4ED8)),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -356,7 +328,7 @@ class _RedemptionRequestsScreenState extends State<RedemptionRequestsScreen> {
               child: _buildStatCard(
                 title: 'Total Requests',
                 value: '${_requests.length}',
-                subtext: '4 new this week',
+                subtext: _isLoading ? 'Loading...' : 'All redemption requests',
                 icon: Icons.assignment_outlined,
                 iconColor: const Color(0xFF2563EB),
                 iconBg: const Color(0xFFEFF6FF),
@@ -943,13 +915,19 @@ class _RedemptionRequestsScreenState extends State<RedemptionRequestsScreen> {
     );
   }
 
-  void _deleteRequest(RedemptionRequestRecord req) {
-    setState(() {
-      _requests.removeWhere((r) => r.id == req.id);
-    });
+  Future<void> _deleteRequest(RedemptionRequestRecord req) async {
+    final ok = await RewardRedemptionService.deleteRedemption(req.id);
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _requests.removeWhere((r) => r.id == req.id);
+      });
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Request ${req.id} deleted successfully.'),
+        content: Text(
+          ok ? 'Request deleted successfully.' : 'Failed to delete request.',
+        ),
         backgroundColor: const Color(0xFFB91C1C),
         duration: const Duration(seconds: 2),
       ),
@@ -1090,8 +1068,9 @@ class _RedemptionRequestsScreenState extends State<RedemptionRequestsScreen> {
     );
   }
 
-  void _handleRefresh() {
-    setState(() {});
+  Future<void> _handleRefresh() async {
+    await _loadRedemptions(forceRefresh: true);
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Redemption requests refreshed.'),

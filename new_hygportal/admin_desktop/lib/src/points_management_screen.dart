@@ -1144,6 +1144,7 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
                   ...pageTransactions.map(
                     (tx) => _TransactionRow(
                       tx: tx,
+                      onDelete: () => _deleteTransaction(tx),
                     ),
                   ),
                 _PointsPaginationControl(
@@ -1595,6 +1596,13 @@ class _TransactionsTableHeader extends StatelessWidget {
           Expanded(flex: 2, child: HeaderLabel('STATUS')),
           Expanded(flex: 4, child: HeaderLabel('REASON / NOTE')),
           Expanded(flex: 3, child: HeaderLabel('DATE')),
+          Expanded(
+            flex: 1,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: HeaderLabel('ACTION'),
+            ),
+          ),
         ],
       ),
     );
@@ -1604,9 +1612,11 @@ class _TransactionsTableHeader extends StatelessWidget {
 class _TransactionRow extends StatelessWidget {
   const _TransactionRow({
     required this.tx,
+    required this.onDelete,
   });
 
   final Map<String, dynamic> tx;
+  final VoidCallback onDelete;
 
   Color _getStatusBgColor(String status) {
     switch (status.toLowerCase()) {
@@ -1743,6 +1753,24 @@ class _TransactionRow extends StatelessWidget {
                 fontFamily: HygTypography.bodyFontFamily,
                 fontSize: 12,
                 color: Color(0xFF94A3B8),
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 1,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                onPressed: onDelete,
+                tooltip: 'Delete transaction',
+                icon: const Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: Color(0xFFDC2626),
+                ),
+                splashRadius: 18,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               ),
             ),
           ),

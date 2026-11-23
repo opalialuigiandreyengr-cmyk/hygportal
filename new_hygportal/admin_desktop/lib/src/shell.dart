@@ -2576,7 +2576,7 @@ class HrSidebar extends StatelessWidget {
                       ),
                       HrDropdownItem(
                         icon: Icons.card_giftcard_outlined,
-                        label: 'Redemption Request',
+                        label: 'Redemption Requests',
                         active: activeSection == HrSection.redemptionRequests,
                         onTap: () => onSelectSection(HrSection.redemptionRequests),
                       ),

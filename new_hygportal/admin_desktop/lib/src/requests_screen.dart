@@ -270,8 +270,11 @@ String _getDisplayTransactionType(AdminRequestItem item) {
   if (item.category == AdminRequestCategory.esarf) {
     final types = _getEsarfTypes(item);
     if (types.isNotEmpty) {
+      final displayTypes = item.isPreApprovedStatus
+          ? types.map((t) => t == 'OT' ? 'OT for Pre-Approval' : t).toList()
+          : types;
       final entryCount = item.entries.length;
-      final typeStr = types.join(', ');
+      final typeStr = displayTypes.join(', ');
       return entryCount > 1 ? '$typeStr ($entryCount entries)' : typeStr;
     }
     return item.requestTypeName;
@@ -779,7 +782,7 @@ class _RequestsPanelState extends State<RequestsPanel>
                 : (r.isAutoApprovedBirthdayGrant
                     ? 'approved'
                     : (r.isPreApprovedStatus
-                        ? 'pre_approved'
+                        ? (r.hasAnyApprovedStep ? 'pre_approved' : 'pending')
                         : rawStatus));
             return effectiveStatus == _statusFilter;
           })
@@ -2364,6 +2367,8 @@ class _RequestsPanelState extends State<RequestsPanel>
                     items: const [
                       DropdownMenuItem(value: 'all', child: Text('All Status', overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(value: 'pending', child: Text('Pending', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(
+                          value: 'pre_approved', child: Text('Pre-approved', overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(
                           value: 'approved', child: Text('Approved', overflow: TextOverflow.ellipsis)),
                       DropdownMenuItem(
@@ -6551,47 +6556,48 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                           style: const TextStyle(color: HygColors.ink, fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            if (item.category == AdminRequestCategory.travelOrder) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
-                                  border: Border.all(color: const Color(0xFFBFDBFE)),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  item.travelOrderNo,
-                                  style: const TextStyle(
-                                    color: Color(0xFF1D4ED8),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.3,
+                        if (item.category == AdminRequestCategory.travelOrder || item.employeeNo != null) ...[
+                          Row(
+                            children: [
+                              if (item.category == AdminRequestCategory.travelOrder) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF6FF),
+                                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    item.travelOrderNo,
+                                    style: const TextStyle(
+                                      color: Color(0xFF1D4ED8),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.3,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                            if (item.employeeNo != null) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF3C7),
-                                  borderRadius: BorderRadius.circular(4),
+                                if (item.employeeNo != null) const SizedBox(width: 8),
+                              ],
+                              if (item.employeeNo != null)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF3C7),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    'Emp #${item.employeeNo}',
+                                    style: const TextStyle(color: Color(0xFFB45309), fontSize: 11, fontWeight: FontWeight.w600),
+                                  ),
                                 ),
-                                child: Text(
-                                  'Emp #${item.employeeNo}',
-                                  style: const TextStyle(color: Color(0xFFB45309), fontSize: 11, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
                             ],
-                            Text(
-                              '${item.departmentName ?? 'Department'} • ${item.storeName ?? 'Store'}',
-                              style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
-                            ),
-                          ],
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                        Text(
+                          '${item.departmentName ?? 'Department'} • ${item.storeName ?? 'Store'}',
+                          style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
                         ),
                       ],
                     ),
@@ -7016,7 +7022,7 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
             : (isApproved
                 ? 'approved'
                 : (isPreApproved
-                    ? 'pre_approved'
+                    ? (item.hasAnyApprovedStep ? 'pre_approved' : 'pre_approved_pending')
                     : 'pending')));
 
     return Row(
@@ -7900,6 +7906,10 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
       bg = const Color(0xFFF1F5F9);
       fg = const Color(0xFF64748B);
       label = 'CANCELLED';
+    } else if (st == 'pre_approved_pending') {
+      bg = const Color(0xFFDBEAFE);
+      fg = const Color(0xFF1E40AF);
+      label = 'PENDING';
     } else if (st == 'pre_approved' || st == 'pre-approved' || st == 'preapproved') {
       bg = const Color(0xFFDBEAFE);
       fg = const Color(0xFF1E40AF);

@@ -17,11 +17,12 @@ class BadgesScreen extends StatefulWidget {
 }
 
 class _BadgesScreenState extends State<BadgesScreen> {
-  int _activeTabIndex = 0; // 0: Catalog, 1: Employee Badges, 2: Awarded History, 3: Auto-Grant Rules
+  int _activeTabIndex = 0; // 0: Catalog, 1: Employee Badges, 2: Awarded History, 3: Award Requisitions, 4: Auto-Grant Rules
   String _searchQuery = '';
   String _selectedCategory = 'All Categories';
   String _selectedCompanyFilter = 'All Companies';
   String _selectedDepartmentFilter = 'All Departments';
+  String _requisitionStatusFilter = 'All Status';
   int _employeeBadgesCurrentPage = 0;
   static const int _employeeBadgesPerPage = 15;
   final TextEditingController _searchController = TextEditingController();
@@ -30,6 +31,7 @@ class _BadgesScreenState extends State<BadgesScreen> {
   // Badge list state
   List<BadgeItem> _badges = [];
   List<AwardedBadgeRecord> _awardedHistory = [];
+  List<BadgeAwardRequisition> _requisitions = [];
   List<EmployeePreview> _allEmployees = [];
   bool _isLoadingDb = true;
 
@@ -45,24 +47,51 @@ class _BadgesScreenState extends State<BadgesScreen> {
   @override
   void initState() {
     super.initState();
-    _loadDatabaseData();
+    final cachedBadges = BadgesDatabaseService.cachedBadges;
+    final cachedHistory = BadgesDatabaseService.cachedAwardedHistory;
+    final cachedRequisitions = BadgesDatabaseService.cachedRequisitions;
+    final cachedEmployees = EmployeeDirectoryService.cachedEmployees;
+
+    if (cachedBadges != null) {
+      _badges = cachedBadges;
+      _awardedHistory = cachedHistory ?? [];
+      _requisitions = cachedRequisitions ?? [];
+      _allEmployees = widget.employees.isNotEmpty
+          ? widget.employees
+          : (cachedEmployees ?? []);
+      _isLoadingDb = false;
+
+      if (!BadgesDatabaseService.hasValidCache || _allEmployees.isEmpty || cachedRequisitions == null) {
+        _loadDatabaseData();
+      }
+    } else {
+      _loadDatabaseData();
+    }
   }
 
   Future<void> _loadDatabaseData({bool forceRefresh = false}) async {
-    if (_badges.isEmpty) {
+    if (_badges.isEmpty && mounted) {
       setState(() => _isLoadingDb = true);
     }
     try {
-      final badges = await BadgesDatabaseService.loadBadges(forceRefresh: forceRefresh);
-      final history = await BadgesDatabaseService.loadAwardedHistory(forceRefresh: forceRefresh);
-      List<EmployeePreview> emps = widget.employees;
-      if (emps.isEmpty) {
-        emps = await EmployeeDirectoryService.loadEmployees(forceRefresh: forceRefresh);
-      }
+      final results = await Future.wait([
+        BadgesDatabaseService.loadBadges(forceRefresh: forceRefresh),
+        BadgesDatabaseService.loadAwardedHistory(forceRefresh: forceRefresh),
+        BadgesDatabaseService.loadAwardRequisitions(forceRefresh: forceRefresh),
+        if (widget.employees.isEmpty)
+          EmployeeDirectoryService.loadEmployees(forceRefresh: forceRefresh)
+        else
+          Future.value(widget.employees),
+      ]);
+      final badges = results[0] as List<BadgeItem>;
+      final history = results[1] as List<AwardedBadgeRecord>;
+      final requisitions = results[2] as List<BadgeAwardRequisition>;
+      final emps = results[3] as List<EmployeePreview>;
       if (mounted) {
         setState(() {
           _badges = badges;
           _awardedHistory = history;
+          _requisitions = requisitions;
           _allEmployees = emps;
           _isLoadingDb = false;
         });
@@ -70,8 +99,11 @@ class _BadgesScreenState extends State<BadgesScreen> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          _badges = [];
-          _awardedHistory = [];
+          if (_badges.isEmpty) {
+            _badges = [];
+            _awardedHistory = [];
+            _requisitions = [];
+          }
           _allEmployees = widget.employees;
           _isLoadingDb = false;
         });
@@ -101,6 +133,20 @@ class _BadgesScreenState extends State<BadgesScreen> {
           h.badgeTitle.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           h.employeeDepartment.toLowerCase().contains(_searchQuery.toLowerCase());
       return matchesSearch;
+    }).toList();
+  }
+
+  List<BadgeAwardRequisition> get _filteredRequisitions {
+    final q = _searchQuery.toLowerCase().trim();
+    return _requisitions.where((r) {
+      final matchesSearch = q.isEmpty ||
+          r.employeeName.toLowerCase().contains(q) ||
+          r.requestedByName.toLowerCase().contains(q) ||
+          r.badgeTitle.toLowerCase().contains(q) ||
+          r.reason.toLowerCase().contains(q);
+      final matchesStatus = _requisitionStatusFilter == 'All Status' ||
+          r.status.toLowerCase() == _requisitionStatusFilter.toLowerCase();
+      return matchesSearch && matchesStatus;
     }).toList();
   }
 
@@ -287,6 +333,7 @@ class _BadgesScreenState extends State<BadgesScreen> {
             }
           });
           await BadgesDatabaseService.saveBadge(newBadge);
+          if (mounted) setState(() {});
         },
       ),
     );
@@ -421,6 +468,8 @@ class _BadgesScreenState extends State<BadgesScreen> {
           _buildEmployeeBadgesTable()
         else if (_activeTabIndex == 2)
           _buildAwardedHistoryTable()
+        else if (_activeTabIndex == 3)
+          _buildAwardRequisitionsTable()
         else
           _buildAutoGrantRulesPanel(),
       ],
@@ -515,7 +564,11 @@ class _BadgesScreenState extends State<BadgesScreen> {
               decoration: InputDecoration(
                 hintText: _activeTabIndex == 1
                     ? 'Search employee name, department, or earned badge...'
-                    : (_activeTabIndex == 2 ? 'Search employee name or badge...' : 'Search badge title, description, or category...'),
+                    : (_activeTabIndex == 2
+                        ? 'Search employee name or badge...'
+                        : (_activeTabIndex == 3
+                            ? 'Search employee, manager, badge, or reason...'
+                            : 'Search badge title, description, or category...')),
                 hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
                 prefixIcon: const Icon(Icons.search, size: 20, color: Color(0xFF94A3B8)),
                 border: InputBorder.none,
@@ -683,6 +736,54 @@ class _BadgesScreenState extends State<BadgesScreen> {
             ),
           ),
         ],
+
+        // STATUS FILTER DROPDOWN (Shown on Award Requisitions tab)
+        if (_activeTabIndex == 3) ...[
+          const SizedBox(width: 12),
+          Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: HygColors.border),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x06000000),
+                  blurRadius: 6,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.filter_list, size: 18, color: Color(0xFF64748B)),
+                const SizedBox(width: 8),
+                DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _requisitionStatusFilter,
+                    style: const TextStyle(
+                      fontFamily: HygTypography.bodyFontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1E293B),
+                    ),
+                    icon: const Icon(Icons.keyboard_arrow_down, size: 20, color: Color(0xFF64748B)),
+                    items: const ['All Status', 'Pending', 'Approved', 'Rejected']
+                        .map((s) => DropdownMenuItem<String>(value: s, child: Text(s)))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _requisitionStatusFilter = val);
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -710,7 +811,13 @@ class _BadgesScreenState extends State<BadgesScreen> {
           const SizedBox(width: 24),
           _buildTabButton(2, 'AWARDED HISTORY', _awardedHistory.length),
           const SizedBox(width: 24),
-          _buildTabButton(3, 'AUTO-GRANT RULES', 3),
+          _buildTabButton(
+            3,
+            'AWARD REQUISITIONS',
+            _requisitions.where((r) => r.status.toLowerCase() == 'pending').length,
+          ),
+          const SizedBox(width: 24),
+          _buildTabButton(4, 'AUTO-GRANT RULES', 3),
         ],
       ),
     );
@@ -781,7 +888,7 @@ class _BadgesScreenState extends State<BadgesScreen> {
       physics: const NeverScrollableScrollPhysics(),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 320,
-        mainAxisExtent: 200,
+        mainAxisExtent: 244,
         crossAxisSpacing: 14,
         mainAxisSpacing: 14,
       ),
@@ -1221,9 +1328,14 @@ class _BadgesScreenState extends State<BadgesScreen> {
                                       Container(
                                         padding: const EdgeInsets.all(8),
                                         decoration: BoxDecoration(color: rec.badgeIconBgColor, borderRadius: BorderRadius.circular(8)),
-                                        child: (rec.customImagePath != null && rec.customImagePath!.isNotEmpty && File(rec.customImagePath!).existsSync())
-                                            ? ClipRRect(borderRadius: BorderRadius.circular(4), child: Image.file(File(rec.customImagePath!), width: 20, height: 20, fit: BoxFit.cover))
-                                            : Icon(rec.badgeIcon, size: 20, color: rec.badgeIconColor),
+                                        child: _buildBadgeIconImage(
+                                          imagePath: rec.customImagePath,
+                                          fallbackIcon: rec.badgeIcon,
+                                          fallbackColor: rec.badgeIconColor,
+                                          size: 20,
+                                          iconSize: 20,
+                                          radius: 4,
+                                        ),
                                       ),
                                       const SizedBox(width: 12),
                                       Expanded(
@@ -1421,17 +1533,14 @@ class _BadgesScreenState extends State<BadgesScreen> {
                             color: record.badgeIconBgColor,
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: (record.customImagePath != null && record.customImagePath!.isNotEmpty && File(record.customImagePath!).existsSync())
-                              ? ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: Image.file(
-                                    File(record.customImagePath!),
-                                    width: 16,
-                                    height: 16,
-                                    fit: BoxFit.cover,
-                                  ),
-                                )
-                              : Icon(record.badgeIcon, size: 16, color: record.badgeIconColor),
+                          child: _buildBadgeIconImage(
+                            imagePath: record.customImagePath,
+                            fallbackIcon: record.badgeIcon,
+                            fallbackColor: record.badgeIconColor,
+                            size: 16,
+                            iconSize: 16,
+                            radius: 4,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1536,6 +1645,426 @@ class _BadgesScreenState extends State<BadgesScreen> {
                         color: Color(0xFF64748B),
                         height: 1.25,
                       ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _approveRequisition(BadgeAwardRequisition req) async {
+    try {
+      final awardedRecord = await BadgesDatabaseService.approveAwardRequisition(req);
+      if (!mounted) return;
+      setState(() {
+        req.status = 'approved';
+        req.reviewedBy = 'Super Admin';
+        req.reviewedAt = DateTime.now();
+        _awardedHistory.insert(0, awardedRecord);
+        if (req.badgeId != null) {
+          final idx = _badges.indexWhere((b) => b.id == req.badgeId);
+          if (idx != -1) {
+            _badges[idx].awardedCount += 1;
+          }
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Approved! "${req.badgeTitle}" (+${req.points} pts) awarded to ${req.employeeName}.',
+          ),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to approve requisition: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
+  Future<void> _rejectRequisition(BadgeAwardRequisition req) async {
+    final noteCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text(
+          'Reject Award Requisition',
+          style: TextStyle(
+            fontFamily: HygTypography.headingFontFamily,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Reject ${req.requestedByName}\'s request to award "${req.badgeTitle}" to ${req.employeeName}?',
+              style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 2,
+              decoration: InputDecoration(
+                hintText: 'Optional rejection note...',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
+    final reviewNote = noteCtrl.text.trim();
+    noteCtrl.dispose();
+
+    if (confirm != true) return;
+    try {
+      await BadgesDatabaseService.rejectAwardRequisition(
+        req,
+        reviewNote: reviewNote.isNotEmpty ? reviewNote : null,
+      );
+      if (!mounted) return;
+      setState(() {
+        req.status = 'rejected';
+        req.reviewedBy = 'Super Admin';
+        req.reviewedAt = DateTime.now();
+        req.reviewNote = reviewNote.isNotEmpty ? reviewNote : null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Requisition for ${req.employeeName} rejected.'),
+          backgroundColor: const Color(0xFF475569),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to reject requisition: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
+  Widget _buildAwardRequisitionsTable() {
+    final list = _filteredRequisitions;
+    if (list.isEmpty) {
+      return _buildEmptyState(
+        'No award requisitions found. Manager requests to award badges to employees will appear here.',
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HygColors.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // TABLE HEADER
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.only(
+                topLeft: Radius.circular(14),
+                topRight: Radius.circular(14),
+              ),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+            ),
+            child: const Row(
+              children: [
+                Expanded(flex: 3, child: Text('EMPLOYEE', style: HygTypography.tableHeader)),
+                Expanded(flex: 3, child: Text('BADGE', style: HygTypography.tableHeader)),
+                Expanded(flex: 2, child: Text('REQUESTED BY', style: HygTypography.tableHeader)),
+                Expanded(flex: 3, child: Text('REASON', style: HygTypography.tableHeader)),
+                Expanded(flex: 2, child: Text('DATE', style: HygTypography.tableHeader)),
+                Expanded(flex: 2, child: Text('STATUS', style: HygTypography.tableHeader)),
+                Expanded(
+                  flex: 2,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text('ACTION', style: HygTypography.tableHeader),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // TABLE BODY ROWS
+          ...list.asMap().entries.map((entry) {
+            final isLast = entry.key == list.length - 1;
+            final req = entry.value;
+            final st = req.status.toLowerCase().trim();
+            final dateFormatted =
+                '${req.createdAt.year}-${req.createdAt.month.toString().padLeft(2, '0')}-${req.createdAt.day.toString().padLeft(2, '0')}';
+
+            final (Color statusBg, Color statusFg, String statusLabel) = switch (st) {
+              'approved' => (const Color(0xFFDCFCE7), const Color(0xFF15803D), 'Approved'),
+              'rejected' => (const Color(0xFFFEE2E2), const Color(0xFFB91C1C), 'Rejected'),
+              _ => (const Color(0xFFFEF3C7), const Color(0xFFB45309), 'Pending'),
+            };
+
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              decoration: BoxDecoration(
+                border: isLast ? null : const Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
+              ),
+              child: Row(
+                children: [
+                  // 1. EMPLOYEE
+                  Expanded(
+                    flex: 3,
+                    child: Row(
+                      children: [
+                        _buildEmployeeAvatar(
+                          req.employeeName,
+                          req.employeeAvatarColor,
+                          radius: 15,
+                          photoUrl: req.employeePhotoUrl,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                req.employeeName,
+                                style: const TextStyle(
+                                  fontFamily: HygTypography.bodyFontFamily,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1E293B),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                req.employeeDepartment,
+                                style: const TextStyle(
+                                  fontFamily: HygTypography.bodyFontFamily,
+                                  fontSize: 11.5,
+                                  color: Color(0xFF64748B),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // 2. BADGE
+                  Expanded(
+                    flex: 3,
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: req.badgeIconBgColor,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: _buildBadgeIconImage(
+                            imagePath: req.customImagePath,
+                            fallbackIcon: req.badgeIcon,
+                            fallbackColor: req.badgeIconColor,
+                            size: 16,
+                            iconSize: 16,
+                            radius: 4,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                req.badgeTitle,
+                                style: const TextStyle(
+                                  fontFamily: HygTypography.bodyFontFamily,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF1E293B),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                '+${req.points} pts',
+                                style: const TextStyle(
+                                  fontFamily: HygTypography.bodyFontFamily,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFFD97706),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // 3. REQUESTED BY
+                  Expanded(
+                    flex: 2,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          req.requestedByName,
+                          style: const TextStyle(
+                            fontFamily: HygTypography.bodyFontFamily,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1E293B),
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (req.requestedByRole != null && req.requestedByRole!.trim().isNotEmpty)
+                          Text(
+                            req.requestedByRole!,
+                            style: const TextStyle(
+                              fontFamily: HygTypography.bodyFontFamily,
+                              fontSize: 11,
+                              color: Color(0xFF64748B),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
+                    ),
+                  ),
+
+                  // 4. REASON
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      req.reason.isNotEmpty ? req.reason : '—',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: HygTypography.bodyFontFamily,
+                        fontSize: 12,
+                        color: Color(0xFF64748B),
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+
+                  // 5. DATE
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      dateFormatted,
+                      style: const TextStyle(
+                        fontFamily: HygTypography.bodyFontFamily,
+                        fontSize: 12,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+
+                  // 6. STATUS
+                  Expanded(
+                    flex: 2,
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: statusBg,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontFamily: HygTypography.bodyFontFamily,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: statusFg,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // 7. ACTION
+                  Expanded(
+                    flex: 2,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: st == 'pending'
+                          ? [
+                              IconButton(
+                                onPressed: () => _approveRequisition(req),
+                                tooltip: 'Approve & Award Badge',
+                                icon: const Icon(Icons.check_circle_outline, size: 20, color: Color(0xFF059669)),
+                                splashRadius: 18,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              ),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                onPressed: () => _rejectRequisition(req),
+                                tooltip: 'Reject Requisition',
+                                icon: const Icon(Icons.cancel_outlined, size: 20, color: Color(0xFFDC2626)),
+                                splashRadius: 18,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              ),
+                            ]
+                          : [
+                              Text(
+                                req.reviewedBy ?? '—',
+                                style: const TextStyle(
+                                  fontFamily: HygTypography.bodyFontFamily,
+                                  fontSize: 11.5,
+                                  color: Color(0xFF94A3B8),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                     ),
                   ),
                 ],
@@ -1821,6 +2350,45 @@ class _EmployeeBadgeGroup {
 // ==========================================
 // BADGE CARD WIDGET (Clean White Theme from Inspiration Structure)
 // ==========================================
+Widget _buildBadgeIconImage({
+  required String? imagePath,
+  required IconData fallbackIcon,
+  required Color fallbackColor,
+  double size = 24,
+  double iconSize = 20,
+  double radius = 6,
+  BoxFit fit = BoxFit.cover,
+}) {
+  final trimmed = imagePath?.trim();
+  if (trimmed != null && trimmed.isNotEmpty) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.network(
+          trimmed,
+          width: size,
+          height: size,
+          fit: fit,
+          errorBuilder: (_, _, _) => Icon(fallbackIcon, size: iconSize, color: fallbackColor),
+        ),
+      );
+    }
+    final file = File(trimmed);
+    if (file.existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.file(
+          file,
+          width: size,
+          height: size,
+          fit: fit,
+        ),
+      );
+    }
+  }
+  return Icon(fallbackIcon, size: iconSize, color: fallbackColor);
+}
+
 class _BadgeCardWidget extends StatelessWidget {
   const _BadgeCardWidget({
     required this.badge,
@@ -1853,90 +2421,83 @@ class _BadgeCardWidget extends StatelessWidget {
         ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // TOP ROW: ICON CONTAINER + OPTIONS MENU
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ICON BOX (Top-left rounded container with background tint)
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: badge.iconBgColor,
-                  borderRadius: BorderRadius.circular(10),
+          // TOP AREA: CENTERED LARGE BADGE ICON (NO BACKGROUND) + OPTIONS MENU
+          SizedBox(
+            width: double.infinity,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _buildBadgeIconImage(
+                    imagePath: badge.customImagePath,
+                    fallbackIcon: badge.iconData,
+                    fallbackColor: badge.iconColor,
+                    size: 88,
+                    iconSize: 64,
+                    radius: 12,
+                    fit: BoxFit.contain,
+                  ),
                 ),
-                child: Center(
-                  child: (badge.customImagePath != null && badge.customImagePath!.isNotEmpty && File(badge.customImagePath!).existsSync())
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.file(
-                            File(badge.customImagePath!),
-                            width: 28,
-                            height: 28,
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      : Icon(
-                          badge.iconData,
-                          color: badge.iconColor,
-                          size: 21,
-                        ),
-                ),
-              ),
 
-              // OPTIONS MENU (...)
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_horiz, color: Color(0xFF94A3B8), size: 20),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 130),
-                onSelected: (val) {
-                  if (val == 'award') onAward();
-                  if (val == 'edit') onEdit();
-                  if (val == 'delete') onDelete();
-                },
-                itemBuilder: (ctx) => [
-                  const PopupMenuItem(
-                    value: 'award',
-                    child: Row(
-                      children: [
-                        Icon(Icons.verified_outlined, size: 16, color: HygColors.goldStrong),
-                        SizedBox(width: 8),
-                        Text('Award Badge', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                      ],
-                    ),
+                // OPTIONS MENU (...)
+                Positioned(
+                  top: -6,
+                  right: -6,
+                  child: PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_horiz, color: Color(0xFF94A3B8), size: 20),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 130),
+                    onSelected: (val) {
+                      if (val == 'award') onAward();
+                      if (val == 'edit') onEdit();
+                      if (val == 'delete') onDelete();
+                    },
+                    itemBuilder: (ctx) => [
+                      const PopupMenuItem(
+                        value: 'award',
+                        child: Row(
+                          children: [
+                            Icon(Icons.verified_outlined, size: 16, color: HygColors.goldStrong),
+                            SizedBox(width: 8),
+                            Text('Award Badge', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'edit',
+                        child: Row(
+                          children: [
+                            Icon(Icons.edit_outlined, size: 16, color: Color(0xFF2563EB)),
+                            SizedBox(width: 8),
+                            Text('Edit Badge', style: TextStyle(fontSize: 13)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(Icons.delete_outline, size: 16, color: Color(0xFFDC2626)),
+                            SizedBox(width: 8),
+                            Text('Delete', style: TextStyle(fontSize: 13, color: Color(0xFFDC2626))),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const PopupMenuItem(
-                    value: 'edit',
-                    child: Row(
-                      children: [
-                        Icon(Icons.edit_outlined, size: 16, color: Color(0xFF2563EB)),
-                        SizedBox(width: 8),
-                        Text('Edit Badge', style: TextStyle(fontSize: 13)),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'delete',
-                    child: Row(
-                      children: [
-                        Icon(Icons.delete_outline, size: 16, color: Color(0xFFDC2626)),
-                        SizedBox(width: 8),
-                        Text('Delete', style: TextStyle(fontSize: 13, color: Color(0xFFDC2626))),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
 
           // BADGE TITLE
           Text(
             badge.title,
+            textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -1948,11 +2509,12 @@ class _BadgeCardWidget extends StatelessWidget {
               letterSpacing: -0.2,
             ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 4),
 
           // DESCRIPTION / CRITERIA SUBTITLE
           Text(
             badge.description,
+            textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -2121,21 +2683,7 @@ class _CreateEditBadgeModalState extends State<_CreateEditBadgeModal> {
   late String _selectedCategory;
   bool _isUploadHovered = false;
 
-  final List<String> _uploadedCustomIcons = [];
   String? _selectedCustomImagePath;
-
-  final List<Map<String, dynamic>> _iconPresets = [
-    {'icon': Icons.emoji_events, 'label': 'Trophy', 'bg': const Color(0xFFFEF3C7), 'color': const Color(0xFFD97706)},
-    {'icon': Icons.rocket_launch, 'label': 'Rocket', 'bg': const Color(0xFFFFF7ED), 'color': const Color(0xFFEA580C)},
-    {'icon': Icons.menu_book, 'label': 'Book', 'bg': const Color(0xFFEFF6FF), 'color': const Color(0xFF2563EB)},
-    {'icon': Icons.workspace_premium, 'label': 'Premium', 'bg': const Color(0xFFFAF5FF), 'color': const Color(0xFF9333EA)},
-    {'icon': Icons.favorite, 'label': 'Heart', 'bg': const Color(0xFFFFE4E6), 'color': const Color(0xFFE11D48)},
-    {'icon': Icons.verified, 'label': 'Check', 'bg': const Color(0xFFECFDF5), 'color': const Color(0xFF059669)},
-    {'icon': Icons.lightbulb_outline, 'label': 'Bulb', 'bg': const Color(0xFFFEF9C3), 'color': const Color(0xFFCA8A04)},
-    {'icon': Icons.star, 'label': 'Star', 'bg': const Color(0xFFFEF3C7), 'color': const Color(0xFFD97706)},
-  ];
-
-  late int _selectedIconIndex;
 
   @override
   void initState() {
@@ -2145,16 +2693,8 @@ class _CreateEditBadgeModalState extends State<_CreateEditBadgeModal> {
     _pointsController = TextEditingController(text: widget.badge?.points.toString() ?? '100');
     _selectedCategory = widget.badge?.category ?? (widget.categories.isNotEmpty ? widget.categories.first : 'Milestones');
 
-    _selectedIconIndex = 0;
-    if (widget.badge != null) {
-      if (widget.badge!.customImagePath != null && widget.badge!.customImagePath!.isNotEmpty) {
-        _uploadedCustomIcons.add(widget.badge!.customImagePath!);
-        _selectedCustomImagePath = widget.badge!.customImagePath;
-        _selectedIconIndex = -1;
-      } else {
-        final idx = _iconPresets.indexWhere((p) => p['icon'] == widget.badge!.iconData);
-        if (idx != -1) _selectedIconIndex = idx;
-      }
+    if (widget.badge?.customImagePath != null && widget.badge!.customImagePath!.isNotEmpty) {
+      _selectedCustomImagePath = widget.badge!.customImagePath;
     }
   }
 
@@ -2177,11 +2717,7 @@ class _CreateEditBadgeModalState extends State<_CreateEditBadgeModal> {
       if (result != null && result.files.isNotEmpty && result.files.single.path != null) {
         final path = result.files.single.path!;
         setState(() {
-          if (!_uploadedCustomIcons.contains(path)) {
-            _uploadedCustomIcons.insert(0, path);
-          }
           _selectedCustomImagePath = path;
-          _selectedIconIndex = -1;
         });
       }
     } catch (_) {}
@@ -2189,20 +2725,15 @@ class _CreateEditBadgeModalState extends State<_CreateEditBadgeModal> {
 
   void _submitForm() {
     if (_formKey.currentState!.validate()) {
-      IconData iconData = Icons.verified;
-      Color iconBg = const Color(0xFFFEF3C7);
-      Color iconColor = const Color(0xFFD97706);
+      IconData iconData = widget.badge?.iconData ?? Icons.verified;
+      Color iconBg = widget.badge?.iconBgColor ?? const Color(0xFFECFDF5);
+      Color iconColor = widget.badge?.iconColor ?? const Color(0xFF059669);
       String? customPath = _selectedCustomImagePath;
 
       if (customPath != null) {
         iconData = Icons.image;
         iconBg = const Color(0xFFECFDF5);
         iconColor = const Color(0xFF059669);
-      } else if (_selectedIconIndex >= 0 && _selectedIconIndex < _iconPresets.length) {
-        final selectedPreset = _iconPresets[_selectedIconIndex];
-        iconData = selectedPreset['icon'] as IconData;
-        iconBg = selectedPreset['bg'] as Color;
-        iconColor = selectedPreset['color'] as Color;
       }
 
       final newBadge = BadgeItem(
@@ -2265,204 +2796,120 @@ class _CreateEditBadgeModalState extends State<_CreateEditBadgeModal> {
               ),
               const SizedBox(height: 16),
 
-              // ICON SELECTOR
-              const Text('BADGE ICON & STYLE', style: HygTypography.fieldLabel),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  // 1. FIXED PLUS (+) UPLOAD BUTTON ON LEFT (With Hover Effect!)
-                  MouseRegion(
-                    onEnter: (_) => setState(() => _isUploadHovered = true),
-                    onExit: (_) => setState(() => _isUploadHovered = false),
-                    cursor: SystemMouseCursors.click,
-                    child: InkWell(
-                      onTap: _pickCustomIconImage,
-                      borderRadius: BorderRadius.circular(10),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 150),
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: _isUploadHovered ? const Color(0xFFF1F5F9) : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: _isUploadHovered ? HygColors.ink : const Color(0xFFCBD5E1),
-                            width: _isUploadHovered ? 1.8 : 1.2,
-                          ),
-                          boxShadow: _isUploadHovered
-                              ? const [
-                                  BoxShadow(
-                                    color: Color(0x0F000000),
-                                    blurRadius: 6,
-                                    offset: Offset(0, 2),
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.add,
-                              size: 20,
-                              color: _isUploadHovered ? HygColors.ink : const Color(0xFF64748B),
-                            ),
-                            Text(
-                              'Upload',
-                              style: TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.w600,
-                                color: _isUploadHovered ? HygColors.ink : const Color(0xFF64748B),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(width: 12),
-
-                  // VERTICAL SEPARATOR LINE
-                  Container(
-                    height: 32,
-                    width: 1.2,
-                    color: const Color(0xFFCBD5E1),
-                  ),
-
-                  const SizedBox(width: 12),
-
-                  // 2. SCROLLABLE ICON LIST (Only this scrolls)
-                  Expanded(
-                    child: SizedBox(
-                      height: 54,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          // A) UPLOADED CUSTOM ICONS (with 'x' remove badge)
-                          ..._uploadedCustomIcons.asMap().entries.map((entry) {
-                            final idx = entry.key;
-                            final path = entry.value;
-                            final isSelected = _selectedCustomImagePath == path;
-
-                            return Padding(
-                              padding: const EdgeInsets.only(right: 10, top: 4),
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  InkWell(
-                                    onTap: () => setState(() {
-                                      _selectedCustomImagePath = path;
-                                      _selectedIconIndex = -1;
-                                    }),
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: Container(
-                                      width: 48,
-                                      height: 48,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFECFDF5),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: isSelected
-                                            ? Border.all(color: HygColors.ink, width: 2.5)
-                                            : Border.all(color: const Color(0xFF059669), width: 1.2),
-                                      ),
-                                      child: Center(
-                                        child: File(path).existsSync()
-                                            ? ClipRRect(
-                                                borderRadius: BorderRadius.circular(6),
-                                                child: Image.file(
-                                                  File(path),
-                                                  width: 32,
-                                                  height: 32,
-                                                  fit: BoxFit.cover,
-                                                ),
-                                              )
-                                            : const Icon(Icons.image, size: 22, color: Color(0xFF059669)),
-                                      ),
-                                    ),
-                                  ),
-
-                                  // REMOVE ICON (X) BADGE AT TOP RIGHT
-                                  Positioned(
-                                    top: -4,
-                                    right: -4,
-                                    child: InkWell(
-                                      onTap: () {
-                                        setState(() {
-                                          _uploadedCustomIcons.removeAt(idx);
-                                          if (isSelected) {
-                                            _selectedCustomImagePath = null;
-                                            _selectedIconIndex = 0;
-                                          }
-                                        });
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.all(2),
-                                        decoration: const BoxDecoration(
-                                          color: Color(0xFFEF4444),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(Icons.close, size: 11, color: Colors.white),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
-
-                          // B) PRESET ICONS
-                          ..._iconPresets.asMap().entries.map((entry) {
-                            final i = entry.key;
-                            final preset = entry.value;
-                            final isSelected = _selectedIconIndex == i && _selectedCustomImagePath == null;
-                            return Padding(
-                              padding: const EdgeInsets.only(right: 10, top: 4),
-                              child: InkWell(
-                                onTap: () => setState(() {
-                                  _selectedIconIndex = i;
-                                  _selectedCustomImagePath = null;
-                                }),
-                                borderRadius: BorderRadius.circular(10),
-                                child: Container(
-                                  width: 48,
-                                  height: 48,
-                                  decoration: BoxDecoration(
-                                    color: preset['bg'] as Color,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: isSelected
-                                        ? Border.all(color: HygColors.ink, width: 2.5)
-                                        : Border.all(color: Colors.transparent),
-                                  ),
-                                  child: Icon(
-                                    preset['icon'] as IconData,
-                                    color: preset['color'] as Color,
-                                    size: 22,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // TITLE INPUT
+              // TITLE INPUT + ICON UPLOAD
               const Text('BADGE TITLE', style: HygTypography.fieldLabel),
               const SizedBox(height: 6),
-              TextFormField(
-                controller: _titleController,
-                validator: (val) => val == null || val.trim().isEmpty ? 'Please enter badge title' : null,
-                style: const TextStyle(fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: 'e.g. Early Adopter, Top Performer',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _titleController,
+                      validator: (val) => val == null || val.trim().isEmpty ? 'Please enter badge title' : null,
+                      style: const TextStyle(fontSize: 14),
+                      decoration: InputDecoration(
+                        hintText: 'e.g. Early Adopter, Top Performer',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  if (_selectedCustomImagePath != null)
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        InkWell(
+                          onTap: _pickCustomIconImage,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: HygColors.ink, width: 2),
+                            ),
+                            child: Center(
+                              child: _buildBadgeIconImage(
+                                imagePath: _selectedCustomImagePath,
+                                fallbackIcon: Icons.image,
+                                fallbackColor: const Color(0xFF059669),
+                                size: 32,
+                                iconSize: 22,
+                                radius: 6,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: -4,
+                          right: -4,
+                          child: InkWell(
+                            onTap: () => setState(() => _selectedCustomImagePath = null),
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFEF4444),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.close, size: 11, color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    MouseRegion(
+                      onEnter: (_) => setState(() => _isUploadHovered = true),
+                      onExit: (_) => setState(() => _isUploadHovered = false),
+                      cursor: SystemMouseCursors.click,
+                      child: InkWell(
+                        onTap: _pickCustomIconImage,
+                        borderRadius: BorderRadius.circular(10),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 150),
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: _isUploadHovered ? const Color(0xFFF1F5F9) : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _isUploadHovered ? HygColors.ink : const Color(0xFFCBD5E1),
+                              width: _isUploadHovered ? 1.8 : 1.2,
+                            ),
+                            boxShadow: _isUploadHovered
+                                ? const [
+                                    BoxShadow(
+                                      color: Color(0x0F000000),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.add,
+                                size: 20,
+                                color: _isUploadHovered ? HygColors.ink : const Color(0xFF64748B),
+                              ),
+                              Text(
+                                'Upload',
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _isUploadHovered ? HygColors.ink : const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 14),
 
@@ -2866,23 +3313,14 @@ class _AwardBadgeModalState extends State<_AwardBadgeModal> {
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Center(
-                                child: (badge.customImagePath != null &&
-                                        badge.customImagePath!.isNotEmpty &&
-                                        File(badge.customImagePath!).existsSync())
-                                    ? ClipRRect(
-                                        borderRadius: BorderRadius.circular(5),
-                                        child: Image.file(
-                                          File(badge.customImagePath!),
-                                          width: 22,
-                                          height: 22,
-                                          fit: BoxFit.cover,
-                                        ),
-                                      )
-                                    : Icon(
-                                        badge.iconData,
-                                        color: badge.iconColor,
-                                        size: 16,
-                                      ),
+                                child: _buildBadgeIconImage(
+                                  imagePath: badge.customImagePath,
+                                  fallbackIcon: badge.iconData,
+                                  fallbackColor: badge.iconColor,
+                                  size: 22,
+                                  iconSize: 16,
+                                  radius: 5,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),

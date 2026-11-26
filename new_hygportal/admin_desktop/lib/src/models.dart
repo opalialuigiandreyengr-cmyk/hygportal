@@ -50,6 +50,73 @@ class EmployeePreview {
   final DateTime? createdAt;
   final String status;
   final Color avatarColor;
+
+  int? get yearsOfService {
+    final raw = (rawHiredDate?.trim().isNotEmpty == true)
+        ? rawHiredDate!.trim()
+        : hired.trim();
+    if (raw.isEmpty || raw == '-' || raw == '—') return null;
+
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return null;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = DateTime(parsed.year, parsed.month, parsed.day);
+    if (start.isAfter(today)) return null;
+
+    int years = today.year - start.year;
+    int months = today.month - start.month;
+    int days = today.day - start.day;
+
+    if (days < 0) {
+      months -= 1;
+    }
+    if (months < 0) {
+      years -= 1;
+    }
+    return years < 0 ? 0 : years;
+  }
+
+  String get employmentDuration {
+    final raw = (rawHiredDate?.trim().isNotEmpty == true)
+        ? rawHiredDate!.trim()
+        : hired.trim();
+    if (raw.isEmpty || raw == '-' || raw == '—') return '—';
+
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return '—';
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = DateTime(parsed.year, parsed.month, parsed.day);
+    if (start.isAfter(today)) return '—';
+
+    int years = today.year - start.year;
+    int months = today.month - start.month;
+    int days = today.day - start.day;
+
+    if (days < 0) {
+      final prevMonthDays = DateTime(today.year, today.month, 0).day;
+      days += prevMonthDays;
+      months -= 1;
+    }
+    if (months < 0) {
+      months += 12;
+      years -= 1;
+    }
+
+    if (years > 0 && months > 0) {
+      return '$years ${years == 1 ? 'yr' : 'yrs'} $months ${months == 1 ? 'mo' : 'mos'}';
+    }
+    if (years > 0) {
+      return '$years ${years == 1 ? 'yr' : 'yrs'}';
+    }
+    if (months > 0) {
+      return '$months ${months == 1 ? 'mo' : 'mos'}';
+    }
+    return '$days ${days == 1 ? 'day' : 'days'}';
+  }
 }
 
 class EmployeeProfilePayload {

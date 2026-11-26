@@ -3318,10 +3318,17 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
   static const _allStatuses = 'All Statuses';
   static const _allCompanies = 'All Companies';
 
+  static const _defaultSort = 'Default Order';
+  static const _sortOldestFirst = 'Oldest to Newest';
+  static const _sortNewestFirst = 'Newest to Oldest';
+  static const _sortOptions = [_defaultSort, _sortOldestFirst, _sortNewestFirst];
+
   var _currentPage = 0;
   var _statusFilter = _allStatuses;
   var _companyFilter = _allCompanies;
+  var _sortOrder = _defaultSort;
   late final TextEditingController _searchController;
+  late final TextEditingController _yearsController;
 
   int get _pageCount =>
       (_filteredEmployees.length / _employeesPerPage).ceil().clamp(1, 999999);
@@ -3336,8 +3343,10 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
     final query = _normalize(_searchController.text);
     final status = _normalize(_statusFilter);
     final company = _normalize(_companyFilter);
+    final yearsText = _yearsController.text.trim();
+    final targetYears = yearsText.isEmpty ? null : int.tryParse(yearsText);
 
-    return widget.employees
+    final filtered = widget.employees
         .where((employee) {
           final matchesSearch =
               query.isEmpty ||
@@ -3361,9 +3370,37 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
               _companyFilter == _allCompanies ||
               _normalize(employee.companyName) == company;
 
-          return matchesSearch && matchesStatus && matchesCompany;
+          final matchesYears =
+              targetYears == null || employee.yearsOfService == targetYears;
+
+          return matchesSearch && matchesStatus && matchesCompany && matchesYears;
         })
-        .toList(growable: false);
+        .toList();
+
+    if (_sortOrder == _sortOldestFirst || _sortOrder == _sortNewestFirst) {
+      final ascending = _sortOrder == _sortOldestFirst;
+      filtered.sort((a, b) {
+        final da = _hiredDateForSort(a);
+        final db = _hiredDateForSort(b);
+        if (da == null && db == null) return 0;
+        if (da == null) return 1;
+        if (db == null) return -1;
+        return ascending ? da.compareTo(db) : db.compareTo(da);
+      });
+    }
+
+    return filtered;
+  }
+
+  static DateTime? _hiredDateForSort(EmployeePreview employee) {
+    final raw = (employee.rawHiredDate?.trim().isNotEmpty == true)
+        ? employee.rawHiredDate!.trim()
+        : employee.hired.trim();
+    if (raw.isNotEmpty && raw != '-' && raw != '—') {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) return parsed;
+    }
+    return employee.createdAt;
   }
 
   List<String> get _statusOptions {
@@ -3393,11 +3430,16 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
     super.initState();
     _searchController = TextEditingController();
     _searchController.addListener(_handleFilterChanged);
+    _yearsController = TextEditingController();
+    _yearsController.addListener(_handleFilterChanged);
   }
 
   @override
   void dispose() {
     _searchController
+      ..removeListener(_handleFilterChanged)
+      ..dispose();
+    _yearsController
       ..removeListener(_handleFilterChanged)
       ..dispose();
     super.dispose();
@@ -3433,9 +3475,11 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
     setState(() {
       _statusFilter = _allStatuses;
       _companyFilter = _allCompanies;
+      _sortOrder = _defaultSort;
       _currentPage = 0;
     });
     _searchController.clear();
+    _yearsController.clear();
   }
 
   static String _normalize(String value) => value.trim().toLowerCase();
@@ -3488,44 +3532,53 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
                 ),
               ),
               const SizedBox(width: 12),
-              SizedBox(
-                width: 44,
-                child: _EmployeeFilterIconButton(
-                  icon: Icons.filter_alt_outlined,
-                  tooltip: 'Apply filter',
-                  filled: true,
-                  onPressed: () => FocusScope.of(context).unfocus(),
+              Expanded(
+                flex: 2,
+                child: _EmployeeFilterDropdown(
+                  value: _sortOrder,
+                  options: _sortOptions,
+                  onChanged: (value) => setState(() {
+                    _sortOrder = value ?? _defaultSort;
+                    _currentPage = 0;
+                  }),
                 ),
               ),
-              const SizedBox(width: 10),
-              SizedBox(
-                width: 44,
-                child: _EmployeeFilterIconButton(
-                  icon: Icons.refresh,
-                  tooltip: 'Reset filters',
-                  onPressed: _resetFilters,
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: _EmployeeSearchField(
+                  controller: _yearsController,
+                  icon: Icons.work_history_outlined,
+                  hint: 'Filter years of service',
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  suffixText: 'yrs',
                 ),
               ),
             ],
           ),
           const SizedBox(height: 18),
-          const EmployeeTableHeader(),
-          const SizedBox(height: 8),
-          if (widget.isLoading)
+          if (widget.isLoading) ...[
+            const EmployeeTableHeader(),
+            const SizedBox(height: 8),
             const EmployeesStateMessage(
               icon: Icons.sync,
               title: 'Loading employees',
               message: 'Getting employee records from Supabase.',
-            )
-          else if (widget.error != null)
+            ),
+          ] else if (widget.error != null) ...[
+            const EmployeeTableHeader(),
+            const SizedBox(height: 8),
             EmployeesStateMessage(
               icon: Icons.warning_amber_rounded,
               title: 'Could not load employees',
               message: widget.error!,
               actionLabel: 'Retry',
               onAction: widget.onRefresh,
-            )
-          else if (filteredEmployees.isEmpty)
+            ),
+          ] else if (filteredEmployees.isEmpty) ...[
+            const EmployeeTableHeader(),
+            const SizedBox(height: 8),
             EmployeesStateMessage(
               icon: Icons.group_off_outlined,
               title: 'No employees found',
@@ -3536,14 +3589,12 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
               onAction: widget.employees.isEmpty
                   ? widget.onRefresh
                   : _resetFilters,
-            )
-          else ...[
-            ..._visibleEmployees.map(
-              (employee) => EmployeeRow(
-                employee: employee,
-                onEdit: () => widget.onEditEmployee(employee),
-                onDelete: () => widget.onDeleteEmployee(employee),
-              ),
+            ),
+          ] else ...[
+            _StickyEmployeeTable(
+              employees: _visibleEmployees,
+              onEditEmployee: widget.onEditEmployee,
+              onDeleteEmployee: widget.onDeleteEmployee,
             ),
             const SizedBox(height: 14),
             EmployeePagination(
@@ -3560,16 +3611,329 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
   }
 }
 
+class _StickyEmployeeTable extends StatefulWidget {
+  const _StickyEmployeeTable({
+    required this.employees,
+    required this.onEditEmployee,
+    required this.onDeleteEmployee,
+  });
+
+  final List<EmployeePreview> employees;
+  final ValueChanged<EmployeePreview> onEditEmployee;
+  final ValueChanged<EmployeePreview> onDeleteEmployee;
+
+  @override
+  State<_StickyEmployeeTable> createState() => _StickyEmployeeTableState();
+}
+
+class _StickyEmployeeTableState extends State<_StickyEmployeeTable> {
+  static const double _kMinTableWidth = 1240.0;
+  static const double _kFloatingBarHeight = 20.0;
+  static const double _kViewportBottomClearance = 10.0;
+  static const double _kBottomDockInset = 4.0;
+
+  late final ScrollController _scrollController;
+  late final ScrollController _floatingScrollController;
+  bool _isSyncingScroll = false;
+
+  ScrollableState? _ancestorScrollable;
+  ScrollPosition? _ancestorPosition;
+  final ValueNotifier<double> _floatingBarY = ValueNotifier<double>(0.0);
+  final ValueNotifier<bool> _isFloatingBarVisible = ValueNotifier<bool>(false);
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController = ScrollController()..addListener(_onTableScroll);
+    _floatingScrollController = ScrollController()..addListener(_onFloatingScroll);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scrollable = Scrollable.maybeOf(context);
+    if (_ancestorScrollable != scrollable) {
+      _ancestorPosition?.removeListener(_onAncestorScroll);
+      _ancestorScrollable = scrollable;
+      _ancestorPosition = scrollable?.position;
+      _ancestorPosition?.addListener(_onAncestorScroll);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _updateFloatingPosition();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _StickyEmployeeTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.employees != widget.employees) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _updateFloatingPosition();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onTableScroll);
+    _floatingScrollController.removeListener(_onFloatingScroll);
+    _ancestorPosition?.removeListener(_onAncestorScroll);
+    _scrollController.dispose();
+    _floatingScrollController.dispose();
+    _floatingBarY.dispose();
+    _isFloatingBarVisible.dispose();
+    super.dispose();
+  }
+
+  void _onTableScroll() {
+    if (_isSyncingScroll) return;
+    _isSyncingScroll = true;
+    try {
+      if (_floatingScrollController.hasClients && _scrollController.hasClients) {
+        final target = _scrollController.offset.clamp(
+          0.0,
+          _floatingScrollController.position.maxScrollExtent,
+        );
+        if ((_floatingScrollController.offset - target).abs() > 0.5) {
+          _floatingScrollController.jumpTo(target);
+        }
+      }
+    } finally {
+      _isSyncingScroll = false;
+    }
+  }
+
+  void _onFloatingScroll() {
+    if (_isSyncingScroll) return;
+    _isSyncingScroll = true;
+    try {
+      if (_scrollController.hasClients && _floatingScrollController.hasClients) {
+        final target = _floatingScrollController.offset.clamp(
+          0.0,
+          _scrollController.position.maxScrollExtent,
+        );
+        if ((_scrollController.offset - target).abs() > 0.5) {
+          _scrollController.jumpTo(target);
+        }
+      }
+    } finally {
+      _isSyncingScroll = false;
+    }
+  }
+
+  void _onAncestorScroll() {
+    _updateFloatingPosition();
+  }
+
+  void _updateFloatingPosition() {
+    if (!mounted) return;
+    final tableRenderObject = context.findRenderObject();
+    if (tableRenderObject is! RenderBox ||
+        !tableRenderObject.hasSize ||
+        !tableRenderObject.attached) {
+      return;
+    }
+
+    final scrollable = _ancestorScrollable ?? Scrollable.maybeOf(context);
+    final viewportRenderObject = scrollable?.context.findRenderObject();
+    if (viewportRenderObject is! RenderBox ||
+        !viewportRenderObject.hasSize ||
+        !viewportRenderObject.attached) {
+      final fallbackY = math.max(
+        0.0,
+        tableRenderObject.size.height - _kFloatingBarHeight - _kBottomDockInset,
+      );
+      if (_floatingBarY.value != fallbackY) _floatingBarY.value = fallbackY;
+      if (!_isFloatingBarVisible.value) _isFloatingBarVisible.value = true;
+      return;
+    }
+
+    final tableGlobal = tableRenderObject.localToGlobal(Offset.zero);
+    final viewportGlobal = viewportRenderObject.localToGlobal(Offset.zero);
+
+    final topInViewport = tableGlobal.dy - viewportGlobal.dy;
+    final tableHeight = tableRenderObject.size.height;
+    final bottomInViewport = topInViewport + tableHeight;
+    final viewportHeight = viewportRenderObject.size.height;
+
+    final isTableVisible =
+        topInViewport < (viewportHeight - _kFloatingBarHeight) &&
+        bottomInViewport > (_kFloatingBarHeight + 20.0);
+
+    if (!isTableVisible) {
+      if (_isFloatingBarVisible.value) _isFloatingBarVisible.value = false;
+      return;
+    }
+
+    final visibleBottom = math.min(
+      bottomInViewport,
+      viewportHeight - _kViewportBottomClearance,
+    );
+    double localY = visibleBottom - topInViewport - _kFloatingBarHeight;
+    final maxLocalY = math.max(
+      0.0,
+      tableHeight - _kFloatingBarHeight - _kBottomDockInset,
+    );
+    localY = localY.clamp(0.0, maxLocalY);
+
+    if ((_floatingBarY.value - localY).abs() > 0.5) {
+      _floatingBarY.value = localY;
+    }
+    if (!_isFloatingBarVisible.value) {
+      _isFloatingBarVisible.value = true;
+    }
+  }
+
+  Widget _buildFloatingScrollbar(double availableWidth, double tableWidth) {
+    return Tooltip(
+      message: 'Drag or click to scroll table horizontally',
+      waitDuration: const Duration(milliseconds: 700),
+      child: Container(
+        width: availableWidth,
+        height: _kFloatingBarHeight,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.95),
+          borderRadius: BorderRadius.circular(_kFloatingBarHeight / 2),
+          border: Border.all(color: const Color(0xFFCBD5E1), width: 1),
+          boxShadow: [
+            BoxShadow(
+              color: HygColors.ink.withValues(alpha: 0.12),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular((_kFloatingBarHeight - 6) / 2),
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(
+              dragDevices: {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.mouse,
+                PointerDeviceKind.trackpad,
+                PointerDeviceKind.stylus,
+              },
+            ),
+            child: RawScrollbar(
+              controller: _floatingScrollController,
+              thumbVisibility: true,
+              trackVisibility: true,
+              thickness: 9,
+              radius: const Radius.circular(5),
+              thumbColor: const Color(0xFF64748B),
+              trackColor: const Color(0xFFF1F5F9),
+              trackBorderColor: Colors.transparent,
+              interactive: true,
+              child: SingleChildScrollView(
+                controller: _floatingScrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const ClampingScrollPhysics(),
+                child: SizedBox(
+                  width: tableWidth,
+                  height: _kFloatingBarHeight - 6,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableWidth = constraints.maxWidth;
+        final tableWidth = math.max(availableWidth, _kMinTableWidth);
+        final needsHorizontalScroll = tableWidth > availableWidth + 0.5;
+
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _updateFloatingPosition();
+        });
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: needsHorizontalScroll ? _kFloatingBarHeight + 8 : 0,
+              ),
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(
+                  scrollbars: false,
+                  dragDevices: {
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.mouse,
+                    PointerDeviceKind.trackpad,
+                    PointerDeviceKind.stylus,
+                  },
+                ),
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  physics: const ClampingScrollPhysics(),
+                  child: SizedBox(
+                    width: tableWidth,
+                    child: Column(
+                      children: [
+                        const EmployeeTableHeader(),
+                        const SizedBox(height: 8),
+                        ...widget.employees.map(
+                          (employee) => EmployeeRow(
+                            employee: employee,
+                            onEdit: () => widget.onEditEmployee(employee),
+                            onDelete: () => widget.onDeleteEmployee(employee),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (needsHorizontalScroll)
+              ValueListenableBuilder<bool>(
+                valueListenable: _isFloatingBarVisible,
+                builder: (context, isVisible, _) {
+                  if (!isVisible) return const SizedBox.shrink();
+                  return ValueListenableBuilder<double>(
+                    valueListenable: _floatingBarY,
+                    builder: (context, yOffset, _) {
+                      return Positioned(
+                        top: yOffset,
+                        left: 0,
+                        right: 0,
+                        child: _buildFloatingScrollbar(availableWidth, tableWidth),
+                      );
+                    },
+                  );
+                },
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _EmployeeSearchField extends StatelessWidget {
   const _EmployeeSearchField({
     required this.controller,
     required this.hint,
     this.icon,
+    this.keyboardType,
+    this.inputFormatters,
+    this.suffixText,
   });
 
   final TextEditingController controller;
   final String hint;
   final IconData? icon;
+  final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
+  final String? suffixText;
 
   @override
   Widget build(BuildContext context) {
@@ -3577,11 +3941,17 @@ class _EmployeeSearchField extends StatelessWidget {
       height: 44,
       child: TextField(
         controller: controller,
+        keyboardType: keyboardType,
+        inputFormatters: inputFormatters,
         style: HygTypography.body.copyWith(color: HygColors.ink),
         decoration: InputDecoration(
           hintText: hint,
           hintStyle: HygTypography.body.copyWith(
             color: const Color(0xFF475569),
+          ),
+          suffixText: suffixText,
+          suffixStyle: HygTypography.body.copyWith(
+            color: const Color(0xFF64748B),
           ),
           prefixIcon: icon == null
               ? null

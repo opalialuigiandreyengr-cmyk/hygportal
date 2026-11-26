@@ -292,6 +292,13 @@ class EmployeeTableHeader extends StatelessWidget {
           Expanded(flex: 2, child: HeaderLabel('COMPANY')),
           Expanded(flex: 3, child: HeaderLabel('ROLE & DEPARTMENT')),
           Expanded(flex: 2, child: HeaderLabel('HIRED')),
+          Expanded(
+            flex: 3,
+            child: Padding(
+              padding: EdgeInsets.only(right: 16),
+              child: HeaderLabel('EMPLOYMENT DURATION'),
+            ),
+          ),
           Expanded(child: HeaderLabel('STATUS')),
           SizedBox(
             width: 80,
@@ -384,6 +391,13 @@ class EmployeeRow extends StatelessWidget {
           Expanded(flex: 2, child: BodyCell(employee.company)),
           Expanded(flex: 3, child: BodyCell(employee.roleDepartment)),
           Expanded(flex: 2, child: BodyCell(employee.hired)),
+          Expanded(
+            flex: 3,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: BodyCell(employee.employmentDuration),
+            ),
+          ),
           Expanded(child: StatusPill(status: employee.status)),
           SizedBox(
             width: 80,

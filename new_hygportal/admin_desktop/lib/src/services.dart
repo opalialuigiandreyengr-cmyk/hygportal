@@ -7341,6 +7341,14 @@ class TrainingsDatabaseService {
   static DateTime? _trainingsLastFetched;
   static const Duration _dedupingInterval = Duration(minutes: 3);
 
+  static List<TrainingItem>? get cachedTrainings =>
+      _cachedTrainings != null ? List<TrainingItem>.from(_cachedTrainings!) : null;
+
+  static bool get hasValidCache =>
+      _cachedTrainings != null &&
+      _trainingsLastFetched != null &&
+      DateTime.now().difference(_trainingsLastFetched!) < _dedupingInterval;
+
   static void invalidateCache() {
     _cachedTrainings = null;
     _trainingsLastFetched = null;

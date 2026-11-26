@@ -30,7 +30,26 @@ class _TrainingsScreenState extends State<TrainingsScreen> {
   @override
   void initState() {
     super.initState();
-    _loadData();
+    final cachedTrainings = TrainingsDatabaseService.cachedTrainings;
+    final cachedBadges = BadgesDatabaseService.cachedBadges;
+    final cachedEmployees = EmployeeDirectoryService.cachedEmployees;
+
+    if (cachedTrainings != null) {
+      _trainings = cachedTrainings;
+      _availableBadges = cachedBadges ?? [];
+      _allEmployees = widget.employees.isNotEmpty
+          ? widget.employees
+          : (cachedEmployees ?? []);
+      _isLoading = false;
+
+      if (!TrainingsDatabaseService.hasValidCache ||
+          !BadgesDatabaseService.hasValidCache ||
+          _allEmployees.isEmpty) {
+        _loadData();
+      }
+    } else {
+      _loadData();
+    }
   }
 
   @override
@@ -40,7 +59,9 @@ class _TrainingsScreenState extends State<TrainingsScreen> {
   }
 
   Future<void> _loadData({bool forceRefresh = false}) async {
-    setState(() => _isLoading = true);
+    if (_trainings.isEmpty && mounted) {
+      setState(() => _isLoading = true);
+    }
     try {
       List<EmployeePreview> emps = widget.employees;
       if (emps.isEmpty) {
@@ -1050,6 +1071,7 @@ class _TrainingCard extends StatelessWidget {
                   constraints: const BoxConstraints(),
                   onSelected: (val) {
                     if (val == 'details') onViewDetails();
+                    if (val == 'download') _exportTrainingAttendanceExcel(context, training);
                     if (val == 'edit') onEdit();
                     if (val == 'delete') onDelete();
                     if (val == 'conclude' && onConclude != null) onConclude!();
@@ -1063,6 +1085,16 @@ class _TrainingCard extends StatelessWidget {
                           Icon(Icons.visibility_outlined, size: 16),
                           SizedBox(width: 8),
                           Text('View Details & Roster', style: TextStyle(fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'download',
+                      child: Row(
+                        children: [
+                          Icon(Icons.download_rounded, size: 16, color: Color(0xFF2563EB)),
+                          SizedBox(width: 8),
+                          Text('Download Attendance', style: TextStyle(fontSize: 12.5)),
                         ],
                       ),
                     ),
@@ -1381,23 +1413,77 @@ class _CreateEditTrainingModal extends StatefulWidget {
   State<_CreateEditTrainingModal> createState() => _CreateEditTrainingModalState();
 }
 
+class _CreateTrainingDraft {
+  _CreateTrainingDraft({
+    required this.title,
+    required this.location,
+    required this.trainer,
+    required this.description,
+    required this.dateFrom,
+    required this.dateTo,
+    required this.startTime,
+    required this.endTime,
+    this.badgeId,
+    required this.attendees,
+  });
+
+  final String title;
+  final String location;
+  final String trainer;
+  final String description;
+  final DateTime dateFrom;
+  final DateTime dateTo;
+  final TimeOfDay startTime;
+  final TimeOfDay endTime;
+  final String? badgeId;
+  final List<EmployeePreview> attendees;
+}
+
 class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
+  static _CreateTrainingDraft? _savedDraft;
+
   final _titleController = TextEditingController();
-  final _timeController = TextEditingController();
   final _locationController = TextEditingController();
   final _trainerController = TextEditingController();
   final _descriptionController = TextEditingController();
 
-  late DateTime _selectedDate;
+  late DateTime _dateFrom;
+  late DateTime _dateTo;
+  late TimeOfDay _startTime;
+  late TimeOfDay _endTime;
   BadgeItem? _selectedBadge;
   final List<EmployeePreview> _selectedAttendees = [];
   List<EmployeePreview> _cachedEmployees = [];
+  bool _submitted = false;
   String? _error;
+
+  static TimeOfDay _parseTimeOfDay(String raw, TimeOfDay fallback) {
+    final cleaned = raw.trim().toUpperCase();
+    if (cleaned.isEmpty) return fallback;
+    final match = RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)?$').firstMatch(cleaned);
+    if (match == null) return fallback;
+    var hour = int.tryParse(match.group(1)!) ?? fallback.hour;
+    final minute = int.tryParse(match.group(2)!) ?? fallback.minute;
+    final period = match.group(3);
+    if (period == 'PM' && hour < 12) hour += 12;
+    if (period == 'AM' && hour == 12) hour = 0;
+    return TimeOfDay(hour: hour.clamp(0, 23), minute: minute.clamp(0, 59));
+  }
+
+  static String _formatTimeOfDay(TimeOfDay t) {
+    final period = t.hour >= 12 ? 'PM' : 'AM';
+    final h12 = t.hour == 0 ? 12 : (t.hour > 12 ? t.hour - 12 : t.hour);
+    final hStr = h12.toString().padLeft(2, '0');
+    final mStr = t.minute.toString().padLeft(2, '0');
+    return '$hStr:$mStr $period';
+  }
 
   @override
   void initState() {
     super.initState();
-    _cachedEmployees = List.from(widget.employees);
+    _cachedEmployees = widget.employees.isNotEmpty
+        ? List.from(widget.employees)
+        : (EmployeeDirectoryService.cachedEmployees ?? []);
     if (_cachedEmployees.isEmpty) {
       EmployeeDirectoryService.loadLocalEmployees().then((localList) {
         if (!mounted) return;
@@ -1415,14 +1501,36 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
     final t = widget.training;
     if (t != null) {
       _titleController.text = t.title;
-      _timeController.text = t.timeDisplay;
       _locationController.text = t.location;
       _trainerController.text = t.trainer;
       _descriptionController.text = t.description;
-      _selectedDate = t.trainingDate;
+      _dateFrom = t.trainingDate;
+      _dateTo = t.trainingDate;
+      _startTime = _parseTimeOfDay(t.startTime, const TimeOfDay(hour: 9, minute: 0));
+      _endTime = _parseTimeOfDay(t.endTime, const TimeOfDay(hour: 12, minute: 0));
+    } else if (_savedDraft != null) {
+      final d = _savedDraft!;
+      _titleController.text = d.title;
+      _locationController.text = d.location;
+      _trainerController.text = d.trainer;
+      _descriptionController.text = d.description;
+      _dateFrom = d.dateFrom;
+      _dateTo = d.dateTo;
+      _startTime = d.startTime;
+      _endTime = d.endTime;
+      _selectedAttendees.addAll(d.attendees);
+      if (d.badgeId != null && widget.badges.isNotEmpty) {
+        final match = widget.badges.where((b) => b.id == d.badgeId).toList();
+        if (match.isNotEmpty) {
+          _selectedBadge = match.first;
+        }
+      }
     } else {
-      _timeController.text = '09:00 AM - 12:00 PM';
-      _selectedDate = DateTime.now().add(const Duration(days: 3));
+      final defaultDate = DateTime.now().add(const Duration(days: 3));
+      _dateFrom = defaultDate;
+      _dateTo = defaultDate;
+      _startTime = const TimeOfDay(hour: 9, minute: 0);
+      _endTime = const TimeOfDay(hour: 12, minute: 0);
     }
 
     // Prepopulate badge
@@ -1469,37 +1577,114 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
 
   @override
   void dispose() {
+    if (widget.training == null && !_submitted) {
+      _savedDraft = _CreateTrainingDraft(
+        title: _titleController.text,
+        location: _locationController.text,
+        trainer: _trainerController.text,
+        description: _descriptionController.text,
+        dateFrom: _dateFrom,
+        dateTo: _dateTo,
+        startTime: _startTime,
+        endTime: _endTime,
+        badgeId: _selectedBadge?.id,
+        attendees: List.from(_selectedAttendees),
+      );
+    }
     _titleController.dispose();
-    _timeController.dispose();
     _locationController.dispose();
     _trainerController.dispose();
     _descriptionController.dispose();
     super.dispose();
   }
 
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
+  Future<void> _pickDateRange() async {
+    final result = await showDateRangePicker(
       context: context,
-      initialDate: _selectedDate,
       firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+      lastDate: DateTime(2100),
+      initialDateRange: DateTimeRange(start: _dateFrom, end: _dateTo),
+      initialEntryMode: DatePickerEntryMode.calendar,
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
+            dialogTheme: DialogThemeData(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            datePickerTheme: DatePickerThemeData(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
             colorScheme: const ColorScheme.light(
-              primary: HygColors.goldStrong,
+              primary: Color(0xFF1E40AF),
               onPrimary: Colors.white,
               surface: Colors.white,
               onSurface: HygColors.ink,
             ),
           ),
-          child: child!,
+          child: UnconstrainedBox(
+            child: Container(
+              width: 400,
+              height: 520,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.18),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    if (result != null) {
+      setState(() {
+        _dateFrom = result.start;
+        _dateTo = result.end;
+      });
+    }
+  }
+
+  Future<void> _pickTime({required bool isStart}) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: isStart ? _startTime : _endTime,
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.light(
+              primary: Color(0xFF1E40AF),
+              onPrimary: Colors.white,
+              surface: Colors.white,
+              onSurface: HygColors.ink,
+            ),
+          ),
+          child: child ?? const SizedBox.shrink(),
         );
       },
     );
 
     if (picked != null) {
-      setState(() => _selectedDate = picked);
+      setState(() {
+        if (isStart) {
+          _startTime = picked;
+        } else {
+          _endTime = picked;
+        }
+      });
     }
   }
 
@@ -1536,17 +1721,13 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
 
     setState(() => _error = null);
 
-    String startTime = '09:00 AM';
-    String endTime = '12:00 PM';
-    final timeText = _timeController.text.trim();
-    if (timeText.contains('-')) {
-      final parts = timeText.split('-');
-      startTime = parts[0].trim();
-      endTime = parts[1].trim();
-    } else if (timeText.isNotEmpty) {
-      startTime = timeText;
-      endTime = '';
-    }
+    final startTime = _formatTimeOfDay(_startTime);
+    final endTime = _formatTimeOfDay(_endTime);
+
+    final existingStatusById = {
+      for (final a in widget.training?.attendees ?? const <TrainingAttendee>[])
+        a.id: a.status,
+    };
 
     final attendeesList = _selectedAttendees.map((e) {
       return TrainingAttendee(
@@ -1556,7 +1737,7 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
         position: e.positionName,
         avatarColor: e.avatarColor,
         photoUrl: e.photoUrl,
-        status: 'Enrolled',
+        status: existingStatusById[e.id] ?? 'Enrolled',
       );
     }).toList();
 
@@ -1564,7 +1745,7 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
       id: widget.training?.id ?? 'trn_${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(9999)}',
       title: title,
       description: _descriptionController.text.trim(),
-      trainingDate: _selectedDate,
+      trainingDate: _dateFrom,
       startTime: startTime,
       endTime: endTime,
       location: _locationController.text.trim(),
@@ -1582,14 +1763,23 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
       createdAt: widget.training?.createdAt,
     );
 
+    if (widget.training == null) {
+      _submitted = true;
+      _savedDraft = null;
+    }
     widget.onSave(item);
     Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final formattedDateStr = '${months[_selectedDate.month - 1]} ${_selectedDate.day}, ${_selectedDate.year}';
+    String fmtDate(DateTime d) => '${d.month}/${d.day}/${d.year}';
+    final isSameDay = _dateFrom.year == _dateTo.year &&
+        _dateFrom.month == _dateTo.month &&
+        _dateFrom.day == _dateTo.day;
+    final formattedDateRange = isSameDay
+        ? fmtDate(_dateFrom)
+        : '${fmtDate(_dateFrom)}  -  ${fmtDate(_dateTo)}';
 
     return Dialog(
       backgroundColor: Colors.white,
@@ -1712,7 +1902,51 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                     ),
                     const SizedBox(height: 16),
 
-                    // 2. DATE & TIME ROW (2 COLUMNS)
+                    // 2. DATE RANGE
+                    const Text(
+                      'Date Range',
+                      style: TextStyle(
+                        fontFamily: HygTypography.bodyFontFamily,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    InkWell(
+                      onTap: _pickDateRange,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.date_range, size: 16, color: Color(0xFF1E40AF)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                formattedDateRange,
+                                style: const TextStyle(
+                                  fontFamily: HygTypography.bodyFontFamily,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Color(0xFF0F172A),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 2B. START TIME & END TIME ROW (2 COLUMNS)
                     Row(
                       children: [
                         Expanded(
@@ -1720,7 +1954,7 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Date',
+                                'Start Time',
                                 style: TextStyle(
                                   fontFamily: HygTypography.bodyFontFamily,
                                   fontSize: 14,
@@ -1730,7 +1964,7 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                               ),
                               const SizedBox(height: 8),
                               InkWell(
-                                onTap: _pickDate,
+                                onTap: () => _pickTime(isStart: true),
                                 borderRadius: BorderRadius.circular(8),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1741,11 +1975,11 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                                   ),
                                   child: Row(
                                     children: [
-                                      const Icon(Icons.calendar_today_outlined, size: 16, color: Color(0xFF64748B)),
+                                      const Icon(Icons.access_time, size: 16, color: Color(0xFF64748B)),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
-                                          formattedDateStr,
+                                          _formatTimeOfDay(_startTime),
                                           style: const TextStyle(
                                             fontFamily: HygTypography.bodyFontFamily,
                                             fontSize: 13.5,
@@ -1769,7 +2003,7 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Time',
+                                'End Time',
                                 style: TextStyle(
                                   fontFamily: HygTypography.bodyFontFamily,
                                   fontSize: 14,
@@ -1778,29 +2012,34 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              TextField(
-                                controller: _timeController,
-                                decoration: InputDecoration(
-                                  hintText: '09:00 AM - 12:00 PM',
-                                  hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                                  prefixIcon: const Icon(Icons.access_time, size: 16, color: Color(0xFF64748B)),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 12,
-                                  ),
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  border: OutlineInputBorder(
+                              InkWell(
+                                onTap: () => _pickTime(isStart: false),
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
                                     borderRadius: BorderRadius.circular(8),
-                                    borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                    border: Border.all(color: const Color(0xFFCBD5E1)),
                                   ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: const BorderSide(color: HygColors.goldStrong),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.access_time, size: 16, color: Color(0xFF64748B)),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _formatTimeOfDay(_endTime),
+                                          style: const TextStyle(
+                                            fontFamily: HygTypography.bodyFontFamily,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -2002,15 +2241,26 @@ class _CreateEditTrainingModalState extends State<_CreateEditTrainingModal> {
                                 value: b.id,
                                 child: Row(
                                   children: [
-                                    Container(
-                                      width: 22,
-                                      height: 22,
-                                      decoration: BoxDecoration(
-                                        color: b.iconBgColor,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Icon(b.iconData, size: 13, color: b.iconColor),
-                                    ),
+                                    (b.customImagePath != null &&
+                                            b.customImagePath!.trim().isNotEmpty)
+                                        ? _buildBadgeIconImage(
+                                            imagePath: b.customImagePath,
+                                            fallbackIcon: b.iconData,
+                                            fallbackColor: b.iconColor,
+                                            size: 24,
+                                            iconSize: 15,
+                                            radius: 6,
+                                            fit: BoxFit.contain,
+                                          )
+                                        : Container(
+                                            width: 24,
+                                            height: 24,
+                                            decoration: BoxDecoration(
+                                              color: b.iconBgColor,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(b.iconData, size: 14, color: b.iconColor),
+                                          ),
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
@@ -2380,10 +2630,43 @@ class _TrainingDetailsDialog extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('ATTENDEES ROSTER', style: HygTypography.fieldLabel),
-                        Text(
-                          '${training.attendees.length} Employees Enrolled',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('ATTENDEES ROSTER', style: HygTypography.fieldLabel),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              onPressed: training.attendees.isEmpty
+                                  ? null
+                                  : () => _exportTrainingAttendanceExcel(context, training),
+                              tooltip: 'Download Attendance',
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 18,
+                                color: Color(0xFF2563EB),
+                              ),
+                              splashRadius: 18,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Builder(
+                          builder: (_) {
+                            final confirmedCount = training.attendees
+                                .where((a) => a.status.trim().toLowerCase() == 'confirmed')
+                                .length;
+                            final label = (!training.isConcluded && confirmedCount > 0)
+                                ? '${training.attendees.length} Enrolled • $confirmedCount Confirmed'
+                                : '${training.attendees.length} Employees Enrolled';
+                            return Text(
+                              label,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -2430,20 +2713,29 @@ class _TrainingDetailsDialog extends StatelessWidget {
                                           ],
                                         ),
                                       ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: training.isConcluded ? const Color(0xFFDCFCE7) : const Color(0xFFEFF6FF),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          training.isConcluded ? 'Completed' : 'Enrolled',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: training.isConcluded ? const Color(0xFF16A34A) : const Color(0xFF2563EB),
-                                          ),
-                                        ),
+                                      Builder(
+                                        builder: (_) {
+                                          final isConfirmed = att.status.trim().toLowerCase() == 'confirmed';
+                                          final isGreen = training.isConcluded || isConfirmed;
+                                          final statusLabel = training.isConcluded
+                                              ? 'Completed'
+                                              : (isConfirmed ? 'Confirmed' : 'Enrolled');
+                                          return Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: isGreen ? const Color(0xFFDCFCE7) : const Color(0xFFEFF6FF),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              statusLabel,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: isGreen ? const Color(0xFF16A34A) : const Color(0xFF2563EB),
+                                              ),
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
@@ -2508,6 +2800,151 @@ class _TrainingDetailsDialog extends StatelessWidget {
     );
   }
 }
+
+Future<void> _exportTrainingAttendanceExcel(
+  BuildContext context,
+  TrainingItem training,
+) async {
+    if (training.attendees.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No attendees to export.')),
+      );
+      return;
+    }
+
+    final excel = Excel.createExcel();
+    final defaultSheet = excel.getDefaultSheet()!;
+    const sheetName = 'Attendance';
+    excel.rename(defaultSheet, sheetName);
+    final sheet = excel.sheets[sheetName]!;
+
+    final headerStyle = CellStyle(
+      bold: true,
+      fontColorHex: ExcelColor.white,
+      backgroundColorHex: ExcelColor.fromHexString('#071426'),
+      fontFamily: 'Segoe UI',
+      fontSize: 11,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+    );
+    final metaLabelStyle = CellStyle(
+      bold: true,
+      fontFamily: 'Segoe UI',
+      fontSize: 10,
+      fontColorHex: ExcelColor.fromHexString('#334155'),
+    );
+    final dataStyle = CellStyle(
+      fontFamily: 'Segoe UI',
+      fontSize: 10,
+      fontColorHex: ExcelColor.fromHexString('#1E293B'),
+    );
+
+    final d = training.trainingDate;
+    final dateStr =
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final metaRows = [
+      ['Training Title', training.title],
+      ['Date', dateStr],
+      ['Time', training.timeDisplay],
+      ['Location', training.location.isNotEmpty ? training.location : '—'],
+      ['Trainer', training.trainer.isNotEmpty ? training.trainer : '—'],
+      ['Status', training.status],
+    ];
+    for (var r = 0; r < metaRows.length; r++) {
+      final c0 = sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r));
+      c0.value = TextCellValue(metaRows[r][0]);
+      c0.cellStyle = metaLabelStyle;
+      final c1 = sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: r));
+      c1.value = TextCellValue(metaRows[r][1]);
+      c1.cellStyle = dataStyle;
+    }
+
+    const tableHeaderRow = 7;
+    const headers = ['#', 'Employee Name', 'Department', 'Position', 'Status'];
+    for (var c = 0; c < headers.length; c++) {
+      final cell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: c, rowIndex: tableHeaderRow),
+      );
+      cell.value = TextCellValue(headers[c]);
+      cell.cellStyle = headerStyle;
+    }
+
+    for (var i = 0; i < training.attendees.length; i++) {
+      final att = training.attendees[i];
+      final rowIndex = tableHeaderRow + 1 + i;
+      final statusLabel = training.isConcluded
+          ? 'Completed'
+          : (att.status.trim().toLowerCase() == 'confirmed'
+              ? 'Confirmed'
+              : 'Enrolled');
+      final values = [
+        '${i + 1}',
+        att.name,
+        att.department,
+        att.position.isNotEmpty ? att.position : '—',
+        statusLabel,
+      ];
+      for (var c = 0; c < values.length; c++) {
+        final cell = sheet.cell(
+          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowIndex),
+        );
+        cell.value = TextCellValue(values[c]);
+        cell.cellStyle = dataStyle;
+      }
+    }
+
+    sheet.setColumnWidth(0, 8);
+    sheet.setColumnWidth(1, 30);
+    sheet.setColumnWidth(2, 22);
+    sheet.setColumnWidth(3, 22);
+    sheet.setColumnWidth(4, 16);
+
+    final encodedBytes = excel.encode();
+    if (encodedBytes == null) return;
+
+    final fileBytes = Uint8List.fromList(encodedBytes);
+    final safeTitle = training.title
+        .trim()
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    final fileName =
+        'Attendance_${safeTitle.isEmpty ? 'Training' : safeTitle}_$dateStr.xlsx';
+
+    final savePath = await FilePicker.saveFile(
+      dialogTitle: 'Save Training Attendance',
+      fileName: fileName,
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+      bytes: fileBytes,
+    );
+
+    if (!context.mounted || savePath == null) return;
+
+    try {
+      if (!await File(savePath).exists()) {
+        await File(savePath).writeAsBytes(fileBytes);
+      }
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Exported ${training.attendees.length} attendees to: $savePath',
+          ),
+          backgroundColor: const Color(0xFF166534),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save attendance file: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
 
 // ==========================================
 // SEARCHABLE EMPLOYEE PICKER DIALOG

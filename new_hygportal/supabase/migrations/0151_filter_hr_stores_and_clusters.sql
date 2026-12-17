@@ -1,4 +1,4 @@
--- Migration 0151: Filter stores, clusters, and areas by HR tagged companies
+  -- Migration 0151: Filter stores, clusters, and areas by HR tagged companies
 
 -- 1. Update hr_store_directory to filter by company if HR role
 drop function if exists public.hr_store_directory(text, text);

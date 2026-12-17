@@ -81,3 +81,4 @@ app.*.map.json
 # Dart/Flutter build outputs
 new_hygportal/admin_desktop/.dart_tool/
 new_hygportal/admin_desktop/build/
+new_hygportal/supabase/functions/.env

@@ -53,11 +53,14 @@ class AdminWorkflowPanel extends StatefulWidget {
     required this.view,
     required this.candidates,
     required this.storeRouteScopes,
+    this.stores = const [],
+    this.companies = const [],
     required this.clusters,
     required this.areas,
     required this.positions,
     required this.departmentPositions,
     required this.ladders,
+    this.companyLadders = const {},
     required this.isLoading,
     required this.error,
     required this.onRefresh,
@@ -71,11 +74,14 @@ class AdminWorkflowPanel extends StatefulWidget {
   final AdminWorkflowView view;
   final List<AuthorityCandidatePreview> candidates;
   final List<StoreRouteScopePreview> storeRouteScopes;
+  final List<StorePreview> stores;
+  final List<CompanyPreview> companies;
   final List<ClusterPreview> clusters;
   final List<AreaPreview> areas;
   final List<AdminPositionAuthorityPreview> positions;
   final List<DepartmentPositionCatalogPreview> departmentPositions;
   final List<DepartmentLadderPreview> ladders;
+  final Map<String, List<DepartmentLadderPreview>> companyLadders;
   final bool isLoading;
   final String? error;
   final VoidCallback onRefresh;
@@ -92,12 +98,34 @@ class AdminWorkflowPanel extends StatefulWidget {
   onClearPositionLevel;
   final Future<void> Function(
     DepartmentLadderPreview ladder,
-    DepartmentLadderUpdate update,
-  )
+    DepartmentLadderUpdate update, {
+    String? companyId,
+  })
   onSetDepartmentLadder;
 
   @override
   State<AdminWorkflowPanel> createState() => _AdminWorkflowPanelState();
+}
+
+class _ApprovalRouteBrandOption {
+  const _ApprovalRouteBrandOption({
+    required this.key,
+    required this.label,
+    required this.icon,
+    this.companyId,
+    this.matchTokens = const [],
+  });
+
+  final String key;
+  final String label;
+  final IconData icon;
+  final String? companyId;
+  final List<String> matchTokens;
+
+  bool matchesCompanyName(String? name) {
+    final lower = (name ?? '').trim().toLowerCase();
+    return matchTokens.any(lower.contains);
+  }
 }
 
 class _AdminWorkflowPanelState extends State<AdminWorkflowPanel> {
@@ -106,6 +134,7 @@ class _AdminWorkflowPanelState extends State<AdminWorkflowPanel> {
   var _departmentFilter = '';
   var _positionFilter = '';
   var _storeFilter = '';
+  String _selectedBrandKey = 'goldilocks';
 
   @override
   void dispose() {
@@ -128,14 +157,28 @@ class _AdminWorkflowPanelState extends State<AdminWorkflowPanel> {
     return level ?? 1;
   }
 
+  bool _needsClusterScope(AuthorityCandidatePreview candidate, int level) {
+    if (level != 4) return false;
+    final dept = candidate.departmentName.trim().toLowerCase();
+    final pos = candidate.positionName.trim().toLowerCase();
+    return dept == 'operations' || pos.contains('cluster');
+  }
+
+  bool _needsAreaScope(AuthorityCandidatePreview candidate, int level) {
+    if (level != 5) return false;
+    final dept = candidate.departmentName.trim().toLowerCase();
+    final pos = candidate.positionName.trim().toLowerCase();
+    return dept == 'operations' || pos.contains('area');
+  }
+
   String _scopeLabelFor(AuthorityCandidatePreview candidate) {
     final level = _authorityLevelFor(candidate);
-    if (level == 4) {
+    if (_needsClusterScope(candidate, level)) {
       return candidate.clusterName.trim().toUpperCase() == 'N/A'
           ? 'Choose cluster'
           : candidate.clusterName;
     }
-    if (level == 5) {
+    if (_needsAreaScope(candidate, level)) {
       return candidate.areaName.trim().toUpperCase() == 'N/A'
           ? 'Choose area'
           : candidate.areaName;
@@ -425,6 +468,178 @@ class _AdminWorkflowPanelState extends State<AdminWorkflowPanel> {
         .toList();
   }
 
+  static const _brandSpecs = [
+    (
+      key: 'du99',
+      label: 'DU99',
+      icon: Icons.local_convenience_store_outlined,
+      tokens: ['du99', '7-eleven', '7 eleven'],
+    ),
+    (
+      key: 'chatime',
+      label: 'Chatime',
+      icon: Icons.local_cafe_outlined,
+      tokens: ['chatime'],
+    ),
+    (
+      key: 'icebergs',
+      label: 'Icebergs',
+      icon: Icons.icecream_outlined,
+      tokens: ['icebergs'],
+    ),
+    (
+      key: 'taters',
+      label: 'Taters',
+      icon: Icons.fastfood_outlined,
+      tokens: ['taters'],
+    ),
+    (
+      key: 'savore',
+      label: 'Savore',
+      icon: Icons.restaurant_outlined,
+      tokens: ['savore'],
+    ),
+  ];
+
+  List<_ApprovalRouteBrandOption> get _brandTabs {
+    final tabs = <_ApprovalRouteBrandOption>[
+      const _ApprovalRouteBrandOption(
+        key: 'goldilocks',
+        label: 'Goldilocks',
+        icon: Icons.storefront_outlined,
+      ),
+    ];
+    for (final spec in _brandSpecs) {
+      String? matchedCompanyId;
+      for (final company in widget.companies) {
+        final lower = company.name.trim().toLowerCase();
+        if (spec.tokens.any(lower.contains)) {
+          matchedCompanyId = company.id;
+          break;
+        }
+      }
+      if (matchedCompanyId != null) {
+        tabs.add(
+          _ApprovalRouteBrandOption(
+            key: spec.key,
+            label: spec.label,
+            icon: spec.icon,
+            companyId: matchedCompanyId,
+            matchTokens: spec.tokens,
+          ),
+        );
+      }
+    }
+    return tabs;
+  }
+
+  _ApprovalRouteBrandOption get _activeBrand {
+    final tabs = _brandTabs;
+    for (final tab in tabs) {
+      if (tab.key == _selectedBrandKey) return tab;
+    }
+    return tabs.first;
+  }
+
+  bool _isStandaloneBrandCompanyName(String? name) {
+    final lower = (name ?? '').trim().toLowerCase();
+    for (final spec in _brandSpecs) {
+      if (spec.tokens.any(lower.contains)) return true;
+    }
+    return false;
+  }
+
+  String? _companyNameForScope(StoreRouteScopePreview scope) {
+    for (final store in widget.stores) {
+      if (store.id == scope.storeId) {
+        return store.companyName;
+      }
+    }
+    final clusterName = scope.clusterName.trim().toLowerCase();
+    if (clusterName.isNotEmpty && clusterName != 'n/a') {
+      for (final cluster in widget.clusters) {
+        if (cluster.name.trim().toLowerCase() == clusterName) {
+          return cluster.companyName;
+        }
+      }
+    }
+    for (final c in widget.candidates) {
+      if (c.storeId == scope.storeId) {
+        return c.companyName;
+      }
+    }
+    return null;
+  }
+
+  bool _scopeMatchesActiveBrand(StoreRouteScopePreview scope) {
+    final companyName = _companyNameForScope(scope);
+    final brand = _activeBrand;
+    if (brand.companyId == null) {
+      return !_isStandaloneBrandCompanyName(companyName);
+    }
+    return brand.matchesCompanyName(companyName);
+  }
+
+  bool _candidateMatchesActiveBrand(AuthorityCandidatePreview candidate) {
+    final brand = _activeBrand;
+    if (brand.companyId == null) {
+      return !_isStandaloneBrandCompanyName(candidate.companyName);
+    }
+    // Level 8 (General Manager) applies across all brands; Level 4 (Cluster Manager)
+    // can manage cross-brand clusters like CHITS.
+    final level = candidate.currentAuthorityLevel ?? candidate.positionLevel ?? 1;
+    if (level == 8) return true;
+    if (level == 4) {
+      final brandClusterIds = _brandStoreRouteScopes
+          .map((s) => s.clusterId)
+          .whereType<String>()
+          .toSet();
+      if (candidate.clusterId != null &&
+          brandClusterIds.contains(candidate.clusterId)) {
+        return true;
+      }
+    }
+    return brand.matchesCompanyName(candidate.companyName);
+  }
+
+  List<StoreRouteScopePreview> get _brandStoreRouteScopes {
+    return widget.storeRouteScopes.where(_scopeMatchesActiveBrand).toList();
+  }
+
+  List<AuthorityCandidatePreview> get _brandCandidates {
+    return widget.candidates.where(_candidateMatchesActiveBrand).toList();
+  }
+
+  List<DepartmentLadderPreview> get _brandLadders {
+    final brand = _activeBrand;
+    final sourceLadders = brand.companyId != null
+        ? (widget.companyLadders[brand.companyId!] ?? widget.ladders)
+        : widget.ladders;
+    final query = _query.trim().toLowerCase();
+    final base = query.isEmpty
+        ? sourceLadders
+        : sourceLadders
+            .where((ladder) => ladder.departmentName.toLowerCase().contains(query))
+            .toList();
+    if (brand.companyId == null) {
+      return base;
+    }
+    final brandDepartments = <String>{
+      for (final scope in _brandStoreRouteScopes)
+        scope.departmentName.trim().toLowerCase(),
+      for (final candidate in _brandCandidates)
+        candidate.departmentName.trim().toLowerCase(),
+    };
+    if (brandDepartments.isEmpty) return base;
+    return base
+        .where(
+          (ladder) => brandDepartments.contains(
+            ladder.departmentName.trim().toLowerCase(),
+          ),
+        )
+        .toList();
+  }
+
   List<DepartmentLadderPreview> get _filteredLadders {
     final query = _query.trim().toLowerCase();
     if (query.isEmpty) return widget.ladders;
@@ -576,13 +791,31 @@ class _AdminWorkflowPanelState extends State<AdminWorkflowPanel> {
               onClearLevel: widget.onClearPositionLevel,
             )
           else
-            _DepartmentLaddersTable(
-              ladders: _filteredLadders,
-              candidates: widget.candidates,
-              storeRouteScopes: widget.storeRouteScopes,
-              positions: widget.positions,
-              departmentPositions: widget.departmentPositions,
-              onSetLadder: widget.onSetDepartmentLadder,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ApprovalRouteBrandTabs(
+                  tabs: _brandTabs,
+                  selectedKey: _activeBrand.key,
+                  onChanged: (key) => setState(() => _selectedBrandKey = key),
+                ),
+                const SizedBox(height: 14),
+                _DepartmentLaddersTable(
+                  ladders: _brandLadders,
+                  candidates: _brandCandidates,
+                  allCandidates: widget.candidates,
+                  activeBrand: _activeBrand,
+                  isStandaloneBrandChecker: _isStandaloneBrandCompanyName,
+                  storeRouteScopes: _brandStoreRouteScopes,
+                  positions: widget.positions,
+                  departmentPositions: widget.departmentPositions,
+                  onSetLadder: (ladder, update) => widget.onSetDepartmentLadder(
+                    ladder,
+                    update,
+                    companyId: _activeBrand.companyId,
+                  ),
+                ),
+              ],
             ),
         ],
       ),
@@ -715,7 +948,7 @@ class _WorkflowDropdownFilter extends StatelessWidget {
 
 enum AdminWorkflowView { approverAssignments, authorityLevels, approvalRoutes }
 
-class _AuthorityCandidatesTable extends StatelessWidget {
+class _AuthorityCandidatesTable extends StatefulWidget {
   const _AuthorityCandidatesTable({
     required this.candidates,
     required this.clusters,
@@ -736,11 +969,28 @@ class _AuthorityCandidatesTable extends StatelessWidget {
   })
   onSetAuthority;
 
+  @override
+  State<_AuthorityCandidatesTable> createState() =>
+      _AuthorityCandidatesTableState();
+}
+
+class _AuthorityCandidatesTableState extends State<_AuthorityCandidatesTable> {
+  static const int _pageSize = 15;
+  int _currentPage = 0;
+
+  @override
+  void didUpdateWidget(covariant _AuthorityCandidatesTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.candidates.length != widget.candidates.length) {
+      _currentPage = 0;
+    }
+  }
+
   List<int> _allowedLevelsFor(AuthorityCandidatePreview candidate) {
     var level = candidate.positionLevel;
 
     if (level == null) {
-      for (final position in positions) {
+      for (final position in widget.positions) {
         if (position.positionId == candidate.positionId) {
           level = position.authorityLevel;
           break;
@@ -757,14 +1007,28 @@ class _AuthorityCandidatesTable extends StatelessWidget {
         _allowedLevelsFor(candidate).first;
   }
 
+  bool _needsClusterScope(AuthorityCandidatePreview candidate, int level) {
+    if (level != 4) return false;
+    final dept = candidate.departmentName.trim().toLowerCase();
+    final pos = candidate.positionName.trim().toLowerCase();
+    return dept == 'operations' || pos.contains('cluster');
+  }
+
+  bool _needsAreaScope(AuthorityCandidatePreview candidate, int level) {
+    if (level != 5) return false;
+    final dept = candidate.departmentName.trim().toLowerCase();
+    final pos = candidate.positionName.trim().toLowerCase();
+    return dept == 'operations' || pos.contains('area');
+  }
+
   String _scopeLabelFor(AuthorityCandidatePreview candidate) {
     final level = _effectiveLevelFor(candidate);
-    if (level == 4) {
+    if (_needsClusterScope(candidate, level)) {
       return candidate.clusterName.trim().toUpperCase() == 'N/A'
           ? 'Choose cluster'
           : candidate.clusterName;
     }
-    if (level == 5) {
+    if (_needsAreaScope(candidate, level)) {
       return candidate.areaName.trim().toUpperCase() == 'N/A'
           ? 'Choose area'
           : candidate.areaName;
@@ -777,54 +1041,61 @@ class _AuthorityCandidatesTable extends StatelessWidget {
     AuthorityCandidatePreview candidate,
     int level,
   ) async {
-    if (level == 4) {
+    if (_needsClusterScope(candidate, level)) {
       final clusterId = await showDialog<String>(
         context: context,
         builder: (context) => _AuthorityScopeDialog(
           title: 'Choose cluster scope',
           subtitle: candidate.fullName,
           options: [
-            for (final cluster in clusters)
+            for (final cluster in widget.clusters)
               _AuthorityScopeOption(id: cluster.id, name: cluster.name),
           ],
           currentId: candidate.clusterId,
         ),
       );
       if (clusterId == null) return;
-      await onSetAuthority(candidate, level, clusterId: clusterId);
+      await widget.onSetAuthority(candidate, level, clusterId: clusterId);
       return;
     }
 
-    if (level == 5) {
+    if (_needsAreaScope(candidate, level)) {
       final areaId = await showDialog<String>(
         context: context,
         builder: (context) => _AuthorityScopeDialog(
           title: 'Choose area scope',
           subtitle: candidate.fullName,
           options: [
-            for (final area in areas)
+            for (final area in widget.areas)
               _AuthorityScopeOption(id: area.id, name: area.name),
           ],
           currentId: candidate.areaId,
         ),
       );
       if (areaId == null) return;
-      await onSetAuthority(candidate, level, areaId: areaId);
+      await widget.onSetAuthority(candidate, level, areaId: areaId);
       return;
     }
 
-    await onSetAuthority(candidate, level);
+    await widget.onSetAuthority(candidate, level);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (candidates.isEmpty) {
+    final totalItems = widget.candidates.length;
+    if (totalItems == 0) {
       return const EmployeesStateMessage(
         icon: Icons.verified_user_outlined,
         title: 'No approver candidates',
         message: 'No active employees with assignments were found.',
       );
     }
+
+    final totalPages = (totalItems / _pageSize).ceil();
+    final safePage = _currentPage.clamp(0, totalPages - 1);
+    final startIndex = safePage * _pageSize;
+    final endIndex = math.min(startIndex + _pageSize, totalItems);
+    final pageItems = widget.candidates.sublist(startIndex, endIndex);
 
     return Column(
       children: [
@@ -840,7 +1111,7 @@ class _AuthorityCandidatesTable extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        ...candidates.map(
+        ...pageItems.map(
           (candidate) => _AdminDataRow(
             children: [
               Expanded(flex: 3, child: BodyCell(candidate.fullName)),
@@ -864,6 +1135,22 @@ class _AuthorityCandidatesTable extends StatelessWidget {
             ],
           ),
         ),
+        if (totalPages > 1) ...[
+          const SizedBox(height: 14),
+          EmployeePagination(
+            currentPage: safePage,
+            pageCount: totalPages,
+            totalEmployees: totalItems,
+            employeesPerPage: _pageSize,
+            itemLabel: 'approvers',
+            onPageSelected: (page) {
+              final clamped = page.clamp(0, totalPages - 1);
+              if (clamped != _currentPage) {
+                setState(() => _currentPage = clamped);
+              }
+            },
+          ),
+        ],
       ],
     );
   }
@@ -1110,8 +1397,8 @@ class _AuthorityLevelCard extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 166),
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFFBEB),
-        border: Border.all(color: const Color(0xFFFDE68A)),
+        color: const Color(0xFFF8FAFC),
+        border: Border.all(color: HygColors.border),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -1291,10 +1578,96 @@ class _OverflowPill extends StatelessWidget {
   }
 }
 
+class _ApprovalRouteBrandTabs extends StatelessWidget {
+  const _ApprovalRouteBrandTabs({
+    required this.tabs,
+    required this.selectedKey,
+    required this.onChanged,
+  });
+
+  final List<_ApprovalRouteBrandOption> tabs;
+  final String selectedKey;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int i = 0; i < tabs.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                _buildTab(tabs[i]),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTab(_ApprovalRouteBrandOption tab) {
+    final active = selectedKey == tab.key;
+    return InkWell(
+      onTap: () => onChanged(tab.key),
+      borderRadius: BorderRadius.circular(8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF2563EB) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          boxShadow: active
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF2563EB).withValues(alpha: 0.25),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              tab.icon,
+              size: 16,
+              color: active ? Colors.white : const Color(0xFF64748B),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              tab.label,
+              style: TextStyle(
+                fontFamily: HygTypography.bodyFontFamily,
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? Colors.white : const Color(0xFF64748B),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _DepartmentLaddersTable extends StatelessWidget {
   const _DepartmentLaddersTable({
     required this.ladders,
     required this.candidates,
+    required this.allCandidates,
+    required this.activeBrand,
+    required this.isStandaloneBrandChecker,
     required this.storeRouteScopes,
     required this.positions,
     required this.departmentPositions,
@@ -1303,6 +1676,9 @@ class _DepartmentLaddersTable extends StatelessWidget {
 
   final List<DepartmentLadderPreview> ladders;
   final List<AuthorityCandidatePreview> candidates;
+  final List<AuthorityCandidatePreview> allCandidates;
+  final _ApprovalRouteBrandOption activeBrand;
+  final bool Function(String?) isStandaloneBrandChecker;
   final List<StoreRouteScopePreview> storeRouteScopes;
   final List<AdminPositionAuthorityPreview> positions;
   final List<DepartmentPositionCatalogPreview> departmentPositions;
@@ -1339,6 +1715,9 @@ class _DepartmentLaddersTable extends StatelessWidget {
               child: _DepartmentRouteCard(
                 ladder: ladder,
                 candidates: candidates,
+                allCandidates: allCandidates,
+                activeBrand: activeBrand,
+                isStandaloneBrandChecker: isStandaloneBrandChecker,
                 storeRouteScopes: storeRouteScopes,
                 onEdit: () async {
                   final update = await showDialog<DepartmentLadderUpdate>(
@@ -1381,12 +1760,18 @@ class _DepartmentRouteCard extends StatelessWidget {
   const _DepartmentRouteCard({
     required this.ladder,
     required this.candidates,
+    required this.allCandidates,
+    required this.activeBrand,
+    required this.isStandaloneBrandChecker,
     required this.storeRouteScopes,
     required this.onEdit,
   });
 
   final DepartmentLadderPreview ladder;
   final List<AuthorityCandidatePreview> candidates;
+  final List<AuthorityCandidatePreview> allCandidates;
+  final _ApprovalRouteBrandOption activeBrand;
+  final bool Function(String?) isStandaloneBrandChecker;
   final List<StoreRouteScopePreview> storeRouteScopes;
   final VoidCallback onEdit;
 
@@ -1397,8 +1782,8 @@ class _DepartmentRouteCard extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 148),
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFFBEB),
-        border: Border.all(color: const Color(0xFFFDE68A)),
+        color: const Color(0xFFF8FAFC),
+        border: Border.all(color: HygColors.border),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -1477,6 +1862,9 @@ class _DepartmentRouteCard extends StatelessWidget {
           _StoreRouteOverview(
             ladder: ladder,
             candidates: candidates,
+            allCandidates: allCandidates,
+            activeBrand: activeBrand,
+            isStandaloneBrandChecker: isStandaloneBrandChecker,
             storeRouteScopes: storeRouteScopes,
             levels: levels,
           ),
@@ -1490,12 +1878,18 @@ class _StoreRouteOverview extends StatelessWidget {
   const _StoreRouteOverview({
     required this.ladder,
     required this.candidates,
+    required this.allCandidates,
+    required this.activeBrand,
+    required this.isStandaloneBrandChecker,
     required this.storeRouteScopes,
     required this.levels,
   });
 
   final DepartmentLadderPreview ladder;
   final List<AuthorityCandidatePreview> candidates;
+  final List<AuthorityCandidatePreview> allCandidates;
+  final _ApprovalRouteBrandOption activeBrand;
+  final bool Function(String?) isStandaloneBrandChecker;
   final List<StoreRouteScopePreview> storeRouteScopes;
   final List<int> levels;
 
@@ -1525,7 +1919,7 @@ class _StoreRouteOverview extends StatelessWidget {
           padding: const EdgeInsets.all(9),
           decoration: BoxDecoration(
             color: Colors.white,
-            border: Border.all(color: const Color(0xFFFDE68A)),
+            border: Border.all(color: HygColors.border),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Column(
@@ -1564,6 +1958,9 @@ class _StoreRouteOverview extends StatelessWidget {
                   departmentName: ladder.departmentName,
                   scope: scope,
                   candidates: candidates,
+                  allCandidates: allCandidates,
+                  activeBrand: activeBrand,
+                  isStandaloneBrandChecker: isStandaloneBrandChecker,
                   levels: levels,
                   roles: ladder.routeRoles,
                 ),
@@ -1582,6 +1979,9 @@ class _StoreRouteRow extends StatelessWidget {
     required this.departmentName,
     required this.scope,
     required this.candidates,
+    required this.allCandidates,
+    required this.activeBrand,
+    required this.isStandaloneBrandChecker,
     required this.levels,
     required this.roles,
   });
@@ -1589,6 +1989,9 @@ class _StoreRouteRow extends StatelessWidget {
   final String departmentName;
   final StoreRouteScopePreview scope;
   final List<AuthorityCandidatePreview> candidates;
+  final List<AuthorityCandidatePreview> allCandidates;
+  final _ApprovalRouteBrandOption activeBrand;
+  final bool Function(String?) isStandaloneBrandChecker;
   final List<int> levels;
   final Map<int, DepartmentRouteRole> roles;
 
@@ -1597,9 +2000,9 @@ class _StoreRouteRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFFBEB),
+        color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFFDE68A)),
+        border: Border.all(color: HygColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1632,8 +2035,26 @@ class _StoreRouteRow extends StatelessWidget {
     );
   }
 
+  bool _belongsToActiveBrand(String approverDisplayName, int level) {
+    if (level == 4 || level == 8) return true;
+    final normalized = approverDisplayName
+        .replaceAll(' (ASM)', '')
+        .trim()
+        .toUpperCase();
+    final matches = allCandidates
+        .where((c) => c.fullName.trim().toUpperCase() == normalized)
+        .toList();
+    if (matches.isEmpty) return true;
+    if (activeBrand.companyId == null) {
+      return matches.any((c) => !isStandaloneBrandChecker(c.companyName));
+    }
+    return matches.any((c) => activeBrand.matchesCompanyName(c.companyName));
+  }
+
   List<String> _approversForLevel(int level) {
-    final mappedApprovers = scope.routeApprovers[level] ?? const <String>[];
+    final mappedApprovers = (scope.routeApprovers[level] ?? const <String>[])
+        .where((name) => _belongsToActiveBrand(name, level))
+        .toList();
     if (mappedApprovers.isNotEmpty) {
       return mappedApprovers;
     }
@@ -1985,7 +2406,7 @@ class _RouteStat extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: const Color(0xFFFDE68A)),
+          border: Border.all(color: HygColors.border),
         ),
         child: Row(
           children: [
@@ -2528,7 +2949,7 @@ class _RouteRolePicker extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(color: const Color(0xFFFDE68A)),
+        border: Border.all(color: HygColors.border),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(

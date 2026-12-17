@@ -8,6 +8,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:excel/excel.dart' hide Border, TextSpan;
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 part 'src/app.dart';
 part 'src/shell.dart';
+part 'src/dashboard_screen.dart';
 part 'src/assist_screen.dart';
 part 'src/birthdays_screen.dart';
 part 'src/photo_proofs_screen.dart';

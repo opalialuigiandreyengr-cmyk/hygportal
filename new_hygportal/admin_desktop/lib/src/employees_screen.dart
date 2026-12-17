@@ -2,7 +2,7 @@ part of '../main.dart';
 
 class EmployeesHeader extends StatelessWidget {
   const EmployeesHeader({
-    required this.onAddEmployee,
+    this.onAddEmployee,
     this.onRefresh,
     this.isRefreshing = false,
     this.onExportEmployees,
@@ -10,7 +10,7 @@ class EmployeesHeader extends StatelessWidget {
     super.key,
   });
 
-  final VoidCallback onAddEmployee;
+  final VoidCallback? onAddEmployee;
   final VoidCallback? onRefresh;
   final bool isRefreshing;
   final VoidCallback? onExportEmployees;
@@ -94,20 +94,22 @@ class EmployeesHeader extends StatelessWidget {
                 : const Icon(Icons.file_download_outlined, size: 18),
             label: Text(isExporting ? 'Exporting...' : 'Export Employees'),
           ),
-          const SizedBox(width: 12),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(136, 44),
-              backgroundColor: HygColors.gold,
-              foregroundColor: HygColors.ink,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+          if (onAddEmployee != null) ...[
+            const SizedBox(width: 12),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(136, 44),
+                backgroundColor: HygColors.gold,
+                foregroundColor: HygColors.ink,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
+              onPressed: onAddEmployee,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add Employee'),
             ),
-            onPressed: onAddEmployee,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add Employee'),
-          ),
+          ],
         ],
       ),
     );
@@ -352,9 +354,14 @@ class EmployeeExportService {
 }
 
 class AddEmployeeProfileModal extends StatefulWidget {
-  const AddEmployeeProfileModal({this.employee, super.key});
+  const AddEmployeeProfileModal({
+    this.employee,
+    this.readOnly = false,
+    super.key,
+  });
 
   final EmployeePreview? employee;
+  final bool readOnly;
 
   @override
   State<AddEmployeeProfileModal> createState() =>
@@ -437,6 +444,10 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
   var _departmentOptions = <String>[];
   var _stores = <StorePreview>[];
   var _additionalStores = <String>[];
+  var _additionalRoleAssignments = <EmployeeRoleAssignment>[];
+  String? _draftRoleCompany;
+  String? _draftRoleDepartment;
+  String? _draftRolePosition;
   var _positionOptions = <String>[];
   String? _companyLoadError;
   String? _departmentLoadError;
@@ -784,6 +795,9 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
         _store = _resolveLoadedOption(details.storeName!, _storeOptions);
       }
       _additionalStores = List<String>.from(details.additionalStores);
+      _additionalRoleAssignments = List<EmployeeRoleAssignment>.from(
+        details.additionalRoleAssignments,
+      );
       if (details.positionName != null && details.positionName!.isNotEmpty) {
         _position = _resolveLoadedOption(
           details.positionName!,
@@ -1538,6 +1552,7 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
       department: _selectedValue(_department),
       store: _selectedValue(_store),
       additionalStores: _isOperationsDepartment ? _additionalStores : const [],
+      additionalRoleAssignments: _effectiveAdditionalRoleAssignments(),
       position: _selectedValue(_position),
       dateHired: dateHired,
       employeeType: _employeeType,
@@ -1674,43 +1689,54 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
           icon: const Icon(Icons.close, color: HygColors.ink),
         ),
         title: Text(
-          widget.employee == null ? 'Add Employee' : 'Edit Employee',
+          widget.readOnly
+              ? 'Employee Details'
+              : widget.employee == null
+              ? 'Add Employee'
+              : 'Edit Employee',
           style: HygTypography.pageTitle,
         ),
         actions: [
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          const SizedBox(width: 10),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: HygColors.gold,
-              foregroundColor: HygColors.ink,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+          if (widget.readOnly)
+            OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            )
+          else ...[
+            OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            const SizedBox(width: 10),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: HygColors.gold,
+                foregroundColor: HygColors.ink,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: (_isSaving || _isLoadingProfileDetails || _profileLoadError != null)
+                  ? null
+                  : _saveEmployee,
+              icon: (_isSaving || _isLoadingProfileDetails)
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_outlined, size: 18),
+              label: Text(
+                _isSaving
+                    ? 'Saving...'
+                    : _isLoadingProfileDetails
+                    ? 'Loading Profile...'
+                    : widget.employee == null
+                    ? 'Save Employee'
+                    : 'Update Employee',
               ),
             ),
-            onPressed: (_isSaving || _isLoadingProfileDetails || _profileLoadError != null)
-                ? null
-                : _saveEmployee,
-            icon: (_isSaving || _isLoadingProfileDetails)
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined, size: 18),
-            label: Text(
-              _isSaving
-                  ? 'Saving...'
-                  : _isLoadingProfileDetails
-                  ? 'Loading Profile...'
-                  : widget.employee == null
-                  ? 'Save Employee'
-                  : 'Update Employee',
-            ),
-          ),
+          ],
           const SizedBox(width: 18),
         ],
         bottom: const PreferredSize(
@@ -1720,7 +1746,9 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-        child: Center(
+        child: IgnorePointer(
+          ignoring: widget.readOnly,
+          child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1500),
             child: Column(
@@ -2169,6 +2197,8 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
                         const SizedBox(height: 14),
                         _buildMultiStoreAssignmentSection(),
                       ],
+                      const SizedBox(height: 14),
+                      _buildAdditionalRoleAssignmentsSection(),
                     ],
                   ),
                 ),
@@ -2346,6 +2376,290 @@ class _AddEmployeeProfileModalState extends State<AddEmployeeProfileModal> {
               ],
             ),
           ),
+        ),
+        ),
+      ),
+    );
+  }
+
+  List<EmployeeRoleAssignment> _effectiveAdditionalRoleAssignments() {
+    final result = List<EmployeeRoleAssignment>.from(_additionalRoleAssignments);
+    if (_draftRoleCompany != null &&
+        _draftRoleDepartment != null &&
+        _draftRolePosition != null) {
+      final draft = EmployeeRoleAssignment(
+        companyName: _draftRoleCompany!,
+        departmentName: _draftRoleDepartment!,
+        positionName: _draftRolePosition!,
+      );
+      final matchesPrimary =
+          _normalizeOption(_company) == _normalizeOption(draft.companyName) &&
+          _normalizeOption(_department) == _normalizeOption(draft.departmentName) &&
+          _normalizeOption(_position) == _normalizeOption(draft.positionName);
+      final alreadyAdded = result.any(
+        (r) =>
+            _normalizeOption(r.companyName) == _normalizeOption(draft.companyName) &&
+            _normalizeOption(r.departmentName) == _normalizeOption(draft.departmentName) &&
+            _normalizeOption(r.positionName) == _normalizeOption(draft.positionName),
+      );
+      if (!matchesPrimary && !alreadyAdded) {
+        result.add(draft);
+      }
+    }
+    return result;
+  }
+
+  Widget _buildAdditionalRoleAssignmentsSection() {
+    final companies = _companyOptions
+        .where((e) => _normalizeOption(e) != 'select')
+        .toList();
+    final departments = _departmentOptions
+        .where((e) => _normalizeOption(e) != 'select')
+        .toList();
+    final positions = _positionOptions
+        .where((e) => _normalizeOption(e) != 'select')
+        .toList();
+
+    final canAdd =
+        _draftRoleCompany != null &&
+        _draftRoleDepartment != null &&
+        _draftRolePosition != null;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.work_outline_rounded,
+                  size: 16,
+                  color: Color(0xFF2563EB),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                'Additional Role Assignments (Dual / Multi-Department)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF1E293B),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _additionalRoleAssignments.isNotEmpty
+                      ? const Color(0xFFDBEAFE)
+                      : const Color(0xFFE2E8F0),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${_additionalRoleAssignments.length} additional',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: _additionalRoleAssignments.isNotEmpty
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF64748B),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Optional: Assign additional company, department, and position roles so this employee also appears as an approver in those departments.',
+            style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+          ),
+          const SizedBox(height: 10),
+          if (_additionalRoleAssignments.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                'No additional role assignments yet.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _additionalRoleAssignments.map((role) {
+                return Chip(
+                  avatar: const Icon(
+                    Icons.badge_outlined,
+                    size: 15,
+                    color: Color(0xFF1E40AF),
+                  ),
+                  label: Text(
+                    '${role.positionName} · ${role.departmentName} (${role.companyName})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF1E3A8A),
+                    ),
+                  ),
+                  backgroundColor: const Color(0xFFEFF6FF),
+                  side: const BorderSide(color: Color(0xFFBFDBFE)),
+                  deleteIcon: const Icon(Icons.close, size: 14),
+                  deleteIconColor: const Color(0xFF1E40AF),
+                  onDeleted: () {
+                    setState(() {
+                      _additionalRoleAssignments.remove(role);
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildRoleDropdown(
+                  hint: 'Company',
+                  value: companies.contains(_draftRoleCompany)
+                      ? _draftRoleCompany
+                      : null,
+                  items: companies,
+                  onChanged: (v) => setState(() => _draftRoleCompany = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildRoleDropdown(
+                  hint: 'Department',
+                  value: departments.contains(_draftRoleDepartment)
+                      ? _draftRoleDepartment
+                      : null,
+                  items: departments,
+                  onChanged: (v) => setState(() => _draftRoleDepartment = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildRoleDropdown(
+                  hint: 'Position',
+                  value: positions.contains(_draftRolePosition)
+                      ? _draftRolePosition
+                      : null,
+                  items: positions,
+                  onChanged: (v) => setState(() => _draftRolePosition = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 40,
+                child: OutlinedButton.icon(
+                  onPressed: canAdd
+                      ? () {
+                          final next = EmployeeRoleAssignment(
+                            companyName: _draftRoleCompany!,
+                            departmentName: _draftRoleDepartment!,
+                            positionName: _draftRolePosition!,
+                          );
+                          final matchesPrimary =
+                              _normalizeOption(_company) ==
+                                  _normalizeOption(next.companyName) &&
+                              _normalizeOption(_department) ==
+                                  _normalizeOption(next.departmentName) &&
+                              _normalizeOption(_position) ==
+                                  _normalizeOption(next.positionName);
+                          final alreadyAdded = _additionalRoleAssignments.any(
+                            (r) =>
+                                _normalizeOption(r.companyName) ==
+                                    _normalizeOption(next.companyName) &&
+                                _normalizeOption(r.departmentName) ==
+                                    _normalizeOption(next.departmentName) &&
+                                _normalizeOption(r.positionName) ==
+                                    _normalizeOption(next.positionName),
+                          );
+                          if (!matchesPrimary && !alreadyAdded) {
+                            setState(() {
+                              _additionalRoleAssignments.add(next);
+                              _draftRoleCompany = null;
+                              _draftRoleDepartment = null;
+                              _draftRolePosition = null;
+                            });
+                          }
+                        }
+                      : null,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Add Role'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1E40AF),
+                    side: const BorderSide(color: Color(0xFFBFDBFE)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRoleDropdown({
+    required String hint,
+    required String? value,
+    required List<String> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        filled: true,
+        fillColor: Colors.white,
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          hint: Text(
+            hint,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          ),
+          isDense: true,
+          isExpanded: true,
+          style: const TextStyle(fontSize: 12, color: Color(0xFF0F172A)),
+          items: items
+              .map(
+                (item) => DropdownMenuItem<String>(
+                  value: item,
+                  child: Text(item, overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: onChanged,
         ),
       ),
     );
@@ -3299,6 +3613,7 @@ class EmployeesPanel extends StatefulWidget {
     required this.onRefresh,
     required this.onEditEmployee,
     required this.onDeleteEmployee,
+    this.readOnly = false,
     super.key,
   });
 
@@ -3308,6 +3623,7 @@ class EmployeesPanel extends StatefulWidget {
   final VoidCallback onRefresh;
   final ValueChanged<EmployeePreview> onEditEmployee;
   final ValueChanged<EmployeePreview> onDeleteEmployee;
+  final bool readOnly;
 
   @override
   State<EmployeesPanel> createState() => _EmployeesPanelState();
@@ -3595,6 +3911,7 @@ class _EmployeesPanelState extends State<EmployeesPanel> {
               employees: _visibleEmployees,
               onEditEmployee: widget.onEditEmployee,
               onDeleteEmployee: widget.onDeleteEmployee,
+              readOnly: widget.readOnly,
             ),
             const SizedBox(height: 14),
             EmployeePagination(
@@ -3616,11 +3933,13 @@ class _StickyEmployeeTable extends StatefulWidget {
     required this.employees,
     required this.onEditEmployee,
     required this.onDeleteEmployee,
+    this.readOnly = false,
   });
 
   final List<EmployeePreview> employees;
   final ValueChanged<EmployeePreview> onEditEmployee;
   final ValueChanged<EmployeePreview> onDeleteEmployee;
+  final bool readOnly;
 
   @override
   State<_StickyEmployeeTable> createState() => _StickyEmployeeTableState();
@@ -3885,6 +4204,7 @@ class _StickyEmployeeTableState extends State<_StickyEmployeeTable> {
                             employee: employee,
                             onEdit: () => widget.onEditEmployee(employee),
                             onDelete: () => widget.onDeleteEmployee(employee),
+                            readOnly: widget.readOnly,
                           ),
                         ),
                       ],

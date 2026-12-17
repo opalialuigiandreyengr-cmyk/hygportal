@@ -61,6 +61,7 @@ class UsersPanel extends StatefulWidget {
     required this.onSetOffsetBalance,
     required this.onCreateUser,
     required this.onDeleteUser,
+    this.readOnly = false,
     super.key,
   });
 
@@ -94,6 +95,7 @@ class UsersPanel extends StatefulWidget {
   onSetOffsetBalance;
   final Future<void> Function(AddUserRequest request) onCreateUser;
   final Future<void> Function(RegisteredUserPreview user) onDeleteUser;
+  final bool readOnly;
 
   @override
   State<UsersPanel> createState() => _UsersPanelState();
@@ -646,25 +648,27 @@ class _UsersPanelState extends State<UsersPanel> {
                 onClear: _clearSearch,
               ),
             ),
-            const SizedBox(width: 10),
-            SizedBox(
-              height: 44,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFF6C400),
-                  foregroundColor: HygColors.ink,
-                  textStyle: HygTypography.button.copyWith(
-                    fontWeight: FontWeight.w600,
+            if (!widget.readOnly) ...[
+              const SizedBox(width: 10),
+              SizedBox(
+                height: 44,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFF6C400),
+                    foregroundColor: HygColors.ink,
+                    textStyle: HygTypography.button.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                  onPressed: _addUser,
+                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                  label: const Text('Add user'),
                 ),
-                onPressed: _addUser,
-                icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-                label: const Text('Add user'),
               ),
-            ),
+            ],
             const SizedBox(width: 10),
             IconButton(
               tooltip: 'Refresh',
@@ -718,6 +722,7 @@ class _UsersPanelState extends State<UsersPanel> {
               onSetOffsetBalance: widget.onSetOffsetBalance,
               onDeleteUser: widget.onDeleteUser,
               onViewTransactions: _viewUserTransactions,
+              readOnly: widget.readOnly,
             ),
           ),
           const SizedBox(height: 14),
@@ -902,8 +907,9 @@ class _UsersPanelState extends State<UsersPanel> {
                   ),
                 ),
               ),
-              FutureBuilder<Set<String>>(
-                future: RegisteredUsersService.getHiddenTransactionIds(),
+              if (!widget.readOnly)
+                FutureBuilder<Set<String>>(
+                  future: RegisteredUsersService.getHiddenTransactionIds(),
                 builder: (context, snapshot) {
                   final hiddenCount = snapshot.data?.length ?? 0;
                   if (hiddenCount == 0) return const SizedBox.shrink();
@@ -1014,7 +1020,7 @@ class _UsersPanelState extends State<UsersPanel> {
           _TransactionsTable(
             items: _visibleTransactions,
             onTapRow: _openTransactionDetail,
-            onDeleteRow: _confirmDeleteTransaction,
+            onDeleteRow: widget.readOnly ? null : _confirmDeleteTransaction,
           ),
           const SizedBox(height: 14),
           EmployeePagination(
@@ -1164,6 +1170,7 @@ class UserRow extends StatefulWidget {
     required this.onSetOffsetBalance,
     required this.onDeleteUser,
     this.onViewTransactions,
+    this.readOnly = false,
     super.key,
   });
 
@@ -1193,6 +1200,7 @@ class UserRow extends StatefulWidget {
   onSetOffsetBalance;
   final Future<void> Function(RegisteredUserPreview user) onDeleteUser;
   final ValueChanged<RegisteredUserPreview>? onViewTransactions;
+  final bool readOnly;
 
   @override
   State<UserRow> createState() => _UserRowState();
@@ -1309,6 +1317,7 @@ class _UserRowState extends State<UserRow> {
                 onSetOffsetBalance: widget.onSetOffsetBalance,
                 onDeleteUser: widget.onDeleteUser,
                 onViewTransactions: widget.onViewTransactions,
+                readOnly: widget.readOnly,
               ),
             ),
           ],
@@ -1412,6 +1421,7 @@ class UserActionsMenu extends StatefulWidget {
     required this.onSetOffsetBalance,
     required this.onDeleteUser,
     this.onViewTransactions,
+    this.readOnly = false,
     super.key,
   });
 
@@ -1443,6 +1453,7 @@ class UserActionsMenu extends StatefulWidget {
   onSetOffsetBalance;
   final Future<void> Function(RegisteredUserPreview user) onDeleteUser;
   final ValueChanged<RegisteredUserPreview>? onViewTransactions;
+  final bool readOnly;
 
   @override
   State<UserActionsMenu> createState() => _UserActionsMenuState();
@@ -1470,31 +1481,33 @@ class _UserActionsMenuState extends State<UserActionsMenu> {
       constraints: BoxConstraints.tightFor(width: menuWidth),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
       items: [
-        PopupMenuItem(
-          value: 'ban',
-          height: 52,
-          child: _UserActionMenuItem(
-            icon: widget.user.isBanned ? Icons.lock_open_outlined : Icons.block,
-            label: widget.user.isBanned ? 'Unban user' : 'Ban user',
+        if (!widget.readOnly) ...[
+          PopupMenuItem(
+            value: 'ban',
+            height: 52,
+            child: _UserActionMenuItem(
+              icon: widget.user.isBanned ? Icons.lock_open_outlined : Icons.block,
+              label: widget.user.isBanned ? 'Unban user' : 'Ban user',
+            ),
           ),
-        ),
-        const PopupMenuItem(
-          value: 'role',
-          height: 52,
-          child: _UserActionMenuItem(
-            icon: Icons.admin_panel_settings_outlined,
-            label: 'Change role',
+          const PopupMenuItem(
+            value: 'role',
+            height: 52,
+            child: _UserActionMenuItem(
+              icon: Icons.admin_panel_settings_outlined,
+              label: 'Change role',
+            ),
           ),
-        ),
-        const PopupMenuDivider(height: 1),
-        const PopupMenuItem(
-          value: 'password',
-          height: 52,
-          child: _UserActionMenuItem(
-            icon: Icons.password_outlined,
-            label: 'Change password',
+          const PopupMenuDivider(height: 1),
+          const PopupMenuItem(
+            value: 'password',
+            height: 52,
+            child: _UserActionMenuItem(
+              icon: Icons.password_outlined,
+              label: 'Change password',
+            ),
           ),
-        ),
+        ],
         PopupMenuItem(
           value: 'leave',
           height: 52,
@@ -1528,16 +1541,18 @@ class _UserActionsMenuState extends State<UserActionsMenu> {
                 : 'View balance history',
           ),
         ),
-        const PopupMenuDivider(height: 1),
-        const PopupMenuItem(
-          value: 'delete',
-          height: 52,
-          child: _UserActionMenuItem(
-            icon: Icons.delete_outline,
-            label: 'Delete user',
-            iconColor: Color(0xFFDC2626),
+        if (!widget.readOnly) ...[
+          const PopupMenuDivider(height: 1),
+          const PopupMenuItem(
+            value: 'delete',
+            height: 52,
+            child: _UserActionMenuItem(
+              icon: Icons.delete_outline,
+              label: 'Delete user',
+              iconColor: Color(0xFFDC2626),
+            ),
           ),
-        ),
+        ],
       ],
     );
 
@@ -1817,7 +1832,9 @@ class _AddUserDialogState extends State<AddUserDialog> {
         password: password,
         appRole: _role,
         employeeId: _role == 'hr' ? null : _selectedEmployee?.id,
-        companyIds: _role == 'hr' ? _selectedCompanyIds : null,
+        companyIds: (_role == 'hr' || _role == 'admin') && _selectedCompanyIds.isNotEmpty
+            ? _selectedCompanyIds
+            : null,
       ),
     );
   }
@@ -1846,7 +1863,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
                   const SizedBox(height: 18),
                 ],
                 _buildAccountSection(roles),
-                if (_role == 'hr') ...[
+                if (_role == 'hr' || _role == 'admin') ...[
                   const SizedBox(height: 18),
                   _buildCompaniesSection(),
                 ],
@@ -5062,12 +5079,12 @@ class _TransactionsTable extends StatefulWidget {
   const _TransactionsTable({
     required this.items,
     required this.onTapRow,
-    required this.onDeleteRow,
+    this.onDeleteRow,
   });
 
   final List<BalanceTransactionRecord> items;
   final void Function(BalanceTransactionRecord) onTapRow;
-  final void Function(BalanceTransactionRecord) onDeleteRow;
+  final void Function(BalanceTransactionRecord)? onDeleteRow;
 
   @override
   State<_TransactionsTable> createState() => _TransactionsTableState();
@@ -5333,7 +5350,9 @@ class _TransactionsTableState extends State<_TransactionsTable> {
                         (item) => TransactionRow(
                           record: item,
                           onTap: () => widget.onTapRow(item),
-                          onDelete: () => widget.onDeleteRow(item),
+                          onDelete: widget.onDeleteRow != null
+                              ? () => widget.onDeleteRow!(item)
+                              : null,
                         ),
                       ),
                     ],
@@ -5404,13 +5423,13 @@ class TransactionRow extends StatefulWidget {
   const TransactionRow({
     required this.record,
     required this.onTap,
-    required this.onDelete,
+    this.onDelete,
     super.key,
   });
 
   final BalanceTransactionRecord record;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
 
   @override
   State<TransactionRow> createState() => _TransactionRowState();
@@ -5584,21 +5603,29 @@ class _TransactionRowState extends State<TransactionRow> {
               // 8. Action column (Remove / Delete)
               SizedBox(
                 width: 60,
-                child: Center(
-                  child: IconButton(
-                    icon: const Icon(
-                      Icons.delete_outline_rounded,
-                      size: 18,
-                      color: Color(0xFFEF4444),
-                    ),
-                    tooltip: 'Remove from table (soft delete)',
-                    hoverColor: const Color(0xFFFEE2E2),
-                    splashRadius: 16,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    onPressed: widget.onDelete,
-                  ),
-                ),
+                child: widget.onDelete == null
+                    ? const Center(
+                        child: Icon(
+                          Icons.visibility_outlined,
+                          size: 16,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      )
+                    : Center(
+                        child: IconButton(
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: Color(0xFFEF4444),
+                          ),
+                          tooltip: 'Remove from table (soft delete)',
+                          hoverColor: const Color(0xFFFEE2E2),
+                          splashRadius: 16,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          onPressed: widget.onDelete,
+                        ),
+                      ),
               ),
             ],
           ),

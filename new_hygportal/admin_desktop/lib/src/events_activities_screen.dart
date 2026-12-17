@@ -1,7 +1,14 @@
 part of '../main.dart';
 
 class EventsAndActivitiesScreen extends StatefulWidget {
-  const EventsAndActivitiesScreen({super.key});
+  const EventsAndActivitiesScreen({
+    this.session,
+    this.companies = const [],
+    super.key,
+  });
+
+  final AdminLoginSession? session;
+  final List<CompanyPreview> companies;
 
   @override
   State<EventsAndActivitiesScreen> createState() => _EventsAndActivitiesScreenState();
@@ -10,6 +17,7 @@ class EventsAndActivitiesScreen extends StatefulWidget {
 class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
   final TextEditingController _searchController = TextEditingController();
   List<PortalEventActivityItem> _events = [];
+  List<CompanyPreview> _availableCompanies = [];
   bool _isLoading = true;
   String? _error;
   String _activeTypeFilter = 'All'; // 'All', 'Event', 'Activity'
@@ -18,7 +26,32 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
   @override
   void initState() {
     super.initState();
+    _availableCompanies = List<CompanyPreview>.from(widget.companies);
+    if (_availableCompanies.isEmpty) {
+      unawaited(_loadCompanies());
+    }
     _loadEvents();
+  }
+
+  @override
+  void didUpdateWidget(covariant EventsAndActivitiesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.companies.isNotEmpty && _availableCompanies.isEmpty) {
+      setState(() {
+        _availableCompanies = List<CompanyPreview>.from(widget.companies);
+      });
+    }
+  }
+
+  Future<void> _loadCompanies() async {
+    try {
+      final list = await CompanyDirectoryService.loadCompanies();
+      if (mounted) {
+        setState(() {
+          _availableCompanies = list;
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -133,6 +166,12 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
           : _calculateHoursFromTimes(timeFrom, timeTo).toStringAsFixed(2),
     );
     bool isActive = existing?.isActive ?? true;
+    final isHr = widget.session?.isHr == true;
+    final List<String> selectedCompanyIds = existing != null
+        ? List<String>.from(existing.companyIds)
+        : (isHr
+            ? _availableCompanies.map((c) => c.id).toList()
+            : <String>[]);
     bool isSubmitting = false;
     String? dialogError;
 
@@ -618,6 +657,57 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
                       ),
                       const SizedBox(height: 16),
 
+                      // Target Companies
+                      if (_availableCompanies.isNotEmpty) ...[
+                        Text(
+                          isHr
+                              ? 'Target Companies (your assigned companies)'
+                              : 'Target Companies (leave unselected for All Companies)',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: HygColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: _availableCompanies.map((company) {
+                            final selected = selectedCompanyIds.contains(company.id);
+                            return FilterChip(
+                              label: Text(
+                                company.name,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                  color: selected ? HygColors.ink : const Color(0xFF475569),
+                                ),
+                              ),
+                              selected: selected,
+                              selectedColor: HygColors.gold.withValues(alpha: 0.35),
+                              checkmarkColor: HygColors.ink,
+                              backgroundColor: const Color(0xFFF8FAFC),
+                              side: BorderSide(
+                                color: selected ? HygColors.goldStrong : HygColors.border,
+                              ),
+                              onSelected: (checked) {
+                                setDialogState(() {
+                                  if (checked) {
+                                    if (!selectedCompanyIds.contains(company.id)) {
+                                      selectedCompanyIds.add(company.id);
+                                    }
+                                  } else {
+                                    selectedCompanyIds.remove(company.id);
+                                  }
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+
                       // Active Switch
                       Row(
                         children: [
@@ -681,6 +771,14 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
                                       });
                                       return;
                                     }
+                                    if (isHr &&
+                                        _availableCompanies.isNotEmpty &&
+                                        selectedCompanyIds.isEmpty) {
+                                      setDialogState(() {
+                                        dialogError = 'Please select at least one company.';
+                                      });
+                                      return;
+                                    }
 
                                     setDialogState(() {
                                       isSubmitting = true;
@@ -701,6 +799,7 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
                                           timeTo: timeTo,
                                           totalHours: parsedHours,
                                           isActive: isActive,
+                                          companyIds: selectedCompanyIds,
                                         );
                                       } else {
                                         await PortalEventActivityService.createEvent(
@@ -714,6 +813,8 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
                                           timeTo: timeTo,
                                           totalHours: parsedHours,
                                           isActive: isActive,
+                                          createdBy: widget.session?.username ?? '',
+                                          companyIds: selectedCompanyIds,
                                         );
                                       }
                                       if (ctx.mounted) {
@@ -1290,6 +1391,44 @@ class _EventsAndActivitiesScreenState extends State<EventsAndActivitiesScreen> {
                           ),
                         ],
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Company Scope Pill
+                    Builder(
+                      builder: (context) {
+                        final companyNames = item.companyIds
+                            .map((cid) => _availableCompanies
+                                .where((c) => c.id == cid)
+                                .map((c) => c.name)
+                                .firstOrNull)
+                            .whereType<String>()
+                            .toList();
+                        final label = item.companyIds.isEmpty
+                            ? 'All Companies'
+                            : (companyNames.isNotEmpty
+                                ? companyNames.join(', ')
+                                : '${item.companyIds.length} ${item.companyIds.length == 1 ? 'Company' : 'Companies'}');
+                        return Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                            ),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1D4ED8),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),

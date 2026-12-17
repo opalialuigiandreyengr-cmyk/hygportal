@@ -27,6 +27,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   var _storeRouteScopes = <StoreRouteScopePreview>[];
   var _adminPositionLevels = <AdminPositionAuthorityPreview>[];
   var _departmentLadders = <DepartmentLadderPreview>[];
+  Map<String, List<DepartmentLadderPreview>> _companyDepartmentLadders = {};
   var _positions = <PositionPreview>[];
   var _departmentPositionCatalog = <DepartmentPositionCatalogPreview>[];
   var _positionCatalog = <AdminPositionCatalogPreview>[];
@@ -56,6 +57,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   final List<RewardItem> _rewardsList = [];
   List<InventoryProductItem> _storeInventoryProducts = [];
   String _selectedRewardCategory = 'All Categories';
+  String _selectedRewardCompanyTabKey = 'all';
   Timer? _directoryRefreshTimer;
   StreamSubscription<void>? _connectionRestoredSubscription;
   final LayerLink _notificationsLayerLink = LayerLink();
@@ -73,17 +75,26 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     AdminNotificationsService.initialize();
     AdminNotificationsService.unreadCountNotifier.addListener(_onUnreadNotifsChanged);
-    final canAccessRequests = widget.session.canManageAdminSettings ||
-        widget.session.appRole.toLowerCase() == 'hr';
+    final canAccessRequests = widget.session.isSuperAdmin ||
+        widget.session.isAdmin ||
+        widget.session.isHr;
     _activeSection = canAccessRequests
-        ? HrSection.requests
+        ? HrSection.dashboard
         : HrSection.employees;
     if (canAccessRequests) {
-      _loadAllRequests();
+      if (widget.session.isSuperAdmin || widget.session.isAdmin) {
+        _loadAllRequests();
+      }
+      _loadEmployees(silent: true);
+      _loadUsers(silent: true);
+      _loadStores();
+      _loadDepartments();
     } else {
       _loadEmployees();
     }
-    _loadRewards();
+    if (!widget.session.isAdmin) {
+      _loadRewards();
+    }
     _connectionRestoredSubscription = LocalSyncService.onConnectionRestored
         .listen((_) => _refreshActiveSection());
     _directoryRefreshTimer = Timer.periodic(_directoryAutoRefreshInterval, (_) {
@@ -122,6 +133,12 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   void _refreshActiveSection() {
     if (!mounted) return;
     switch (_activeSection) {
+      case HrSection.dashboard:
+        unawaited(_loadAllRequests(forceRefresh: true));
+        unawaited(_loadEmployees(silent: true, forceRefresh: true));
+        unawaited(_loadUsers(silent: true, forceRefresh: true));
+        unawaited(_loadStores(forceRefresh: true));
+        unawaited(_loadDepartments(forceRefresh: true));
       case HrSection.requests:
         unawaited(_loadAllRequests(forceRefresh: true));
       case HrSection.employees:
@@ -800,6 +817,21 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     }
   }
 
+  static bool _isStandaloneBrandCompany(String name) {
+    final lower = name.trim().toLowerCase();
+    return lower.contains('du99') ||
+        lower.contains('7-eleven') ||
+        lower.contains('7 eleven') ||
+        lower.contains('chatime') ||
+        lower.contains('icebergs') ||
+        lower.contains('taters') ||
+        lower.contains('savore');
+  }
+
+  List<CompanyPreview> get _standaloneBrandCompanies => _companies
+      .where((c) => _isStandaloneBrandCompany(c.name))
+      .toList();
+
   Future<void> _loadAdminWorkflow({bool forceRefresh = false}) async {
     setState(() {
       _isLoadingAdminWorkflow =
@@ -809,6 +841,12 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       _adminWorkflowError = null;
     });
     try {
+      if (_companies.isEmpty) {
+        try {
+          _companies = await CompanyDirectoryService.loadCompanies();
+        } catch (_) {}
+      }
+      final brandCompanies = _standaloneBrandCompanies;
       final results = await _withNetworkTimeout(Future.wait([
         AdminWorkflowService.loadAuthorityCandidates(forceRefresh: forceRefresh),
         AdminWorkflowService.loadStoreRouteScopes(forceRefresh: forceRefresh),
@@ -817,6 +855,12 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         DepartmentPositionCatalogService.loadDepartmentPositionCatalog(),
         ClusterDirectoryService.loadClusters(forceRefresh: forceRefresh),
         AreaDirectoryService.loadAreas(forceRefresh: forceRefresh),
+        ...brandCompanies.map(
+          (company) => AdminWorkflowService.loadDepartmentApprovalLadders(
+            forceRefresh: forceRefresh,
+            companyId: company.id,
+          ),
+        ),
       ]));
       final candidates = results[0] as List<AuthorityCandidatePreview>;
       final storeRouteScopes =
@@ -827,12 +871,18 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           results[4] as List<DepartmentPositionCatalogPreview>;
       final clusters = results[5] as List<ClusterPreview>;
       final areas = results[6] as List<AreaPreview>;
+      final brandLaddersMap = <String, List<DepartmentLadderPreview>>{};
+      for (int i = 0; i < brandCompanies.length; i++) {
+        brandLaddersMap[brandCompanies[i].id] =
+            results[7 + i] as List<DepartmentLadderPreview>;
+      }
       if (!mounted) return;
       setState(() {
         _authorityCandidates = candidates;
         _storeRouteScopes = storeRouteScopes;
         _adminPositionLevels = positions;
         _departmentLadders = ladders;
+        _companyDepartmentLadders = brandLaddersMap;
         _departmentPositionCatalog = departmentPositions;
         _clusters = clusters;
         _areas = areas;
@@ -848,8 +898,30 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   }
 
   void _selectSection(HrSection section) {
-    if (!widget.session.canManageAdminSettings &&
+    if (widget.session.isAdmin &&
         {
+          HrSection.companies,
+          HrSection.approvalRoutes,
+          HrSection.authorityLevels,
+          HrSection.approverAssignments,
+          HrSection.departments,
+          HrSection.positions,
+          HrSection.clusters,
+          HrSection.stores,
+          HrSection.rewards,
+          HrSection.pointsManagement,
+          HrSection.redemptionRequests,
+          HrSection.badges,
+          HrSection.trainings,
+          HrSection.rewardsReports,
+          HrSection.eventsAndActivities,
+          HrSection.auditTrail,
+        }.contains(section)) {
+      section = HrSection.dashboard;
+    } else if (!widget.session.isSuperAdmin &&
+        !widget.session.isAdmin &&
+        {
+          HrSection.requests,
           HrSection.companies,
           HrSection.approvalRoutes,
           HrSection.authorityLevels,
@@ -858,10 +930,17 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           HrSection.departments,
           HrSection.auditTrail,
         }.contains(section)) {
-      section = HrSection.employees;
+      section = HrSection.dashboard;
     }
 
     setState(() => _activeSection = section);
+    if (section == HrSection.dashboard) {
+      if (_allRequests.isEmpty) unawaited(_loadAllRequests());
+      if (_employees.isEmpty) unawaited(_loadEmployees(silent: true));
+      if (_registeredUsers.isEmpty) unawaited(_loadUsers(silent: true));
+      if (_stores.isEmpty) unawaited(_loadStores());
+      if (_departments.isEmpty) unawaited(_loadDepartments());
+    }
     if (section == HrSection.requests) {
       unawaited(_loadAllRequests());
       if (_stores.isEmpty) unawaited(_loadStores());
@@ -878,9 +957,11 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           HrSection.approvalRoutes,
         }.contains(section)) {
       unawaited(_loadAdminWorkflow());
+      if (_stores.isEmpty) unawaited(_loadStores());
     }
-    if (section == HrSection.companies) {
-      unawaited(_loadCompanies());
+    if (section == HrSection.companies ||
+        section == HrSection.eventsAndActivities) {
+      if (_companies.isEmpty) unawaited(_loadCompanies());
     }
     if (section == HrSection.departments) {
       unawaited(_loadDepartments());
@@ -950,7 +1031,10 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
   Future<void> _openEditEmployeeModal(EmployeePreview employee) async {
     final updated = await _openEmployeeProfileModal(
-      AddEmployeeProfileModal(employee: employee),
+      AddEmployeeProfileModal(
+        employee: employee,
+        readOnly: widget.session.isAdmin,
+      ),
     );
     if (updated == true) {
       await _loadEmployees(forceRefresh: true);
@@ -1039,7 +1123,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
     if (created == true) {
       await Future<void>.delayed(const Duration(milliseconds: 300));
-      await _loadCompanies();
+      await _loadCompanies(forceRefresh: true);
       _showDepartmentMessage('Company created successfully.');
     }
   }
@@ -1053,7 +1137,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
     if (updated == true) {
       await Future<void>.delayed(const Duration(milliseconds: 300));
-      await _loadCompanies();
+      await _loadCompanies(forceRefresh: true);
       _showDepartmentMessage('Company updated successfully.');
     }
   }
@@ -1071,7 +1155,12 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
     try {
       await CompanyDirectoryService.deleteCompany(company.id);
-      await _loadCompanies();
+      if (mounted) {
+        setState(() {
+          _companies = _companies.where((c) => c.id != company.id).toList();
+        });
+      }
+      await _loadCompanies(forceRefresh: true);
       _showDepartmentMessage('Company deleted successfully.');
     } catch (error) {
       if (!mounted) return;
@@ -1118,10 +1207,29 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   }
 
   Future<void> _openAddRewardModal([RewardItem? reward]) async {
+    if (_companies.isEmpty) {
+      await _loadCompanies();
+    }
+    if (!mounted) return;
+    final tabs = buildSuperAdminRewardTabs(_companies);
+    final activeTab = tabs.firstWhere(
+      (t) => t.key == _selectedRewardCompanyTabKey,
+      orElse: () => tabs.first,
+    );
+    final initialCompanyIds = widget.session.isSuperAdmin &&
+            activeTab.key != 'all'
+        ? activeTab.companyIds
+        : const <String>[];
+
     final result = await showDialog<RewardItem>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AddRewardDialog(reward: reward),
+      builder: (context) => AddRewardDialog(
+        reward: reward,
+        session: widget.session,
+        companies: _companies,
+        initialCompanyIds: initialCompanyIds,
+      ),
     );
     if (result != null) {
       setState(() {
@@ -1275,6 +1383,9 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
   Future<void> _loadRewards({bool forceRefresh = false}) async {
     setState(() => _isLoadingRewards = true);
+    if (_companies.isEmpty) {
+      unawaited(_loadCompanies());
+    }
     try {
       await RewardService.loadRewardsSwr(
         forceRefresh: forceRefresh,
@@ -1303,6 +1414,45 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       });
     } finally {
       if (mounted) setState(() => _isLoadingRewards = false);
+    }
+  }
+
+  Future<void> _toggleRewardStatus(RewardItem item) async {
+    final nextStatus = item.status == 'Active' ? 'Inactive' : 'Active';
+    try {
+      final updated = await RewardService.updateReward(
+        id: item.id,
+        productName: item.productName,
+        stocks: item.stocks,
+        pointsValue: item.pointsValue,
+        status: nextStatus,
+        imageUrl: item.imageUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        final idx = _rewardsList.indexWhere((r) => r.id == item.id);
+        if (idx != -1) {
+          _rewardsList[idx] = updated ??
+              RewardItem(
+                id: item.id,
+                productName: item.productName,
+                stocks: item.stocks,
+                pointsValue: item.pointsValue,
+                status: nextStatus,
+                imageUrl: item.imageUrl,
+                createdAt: item.createdAt,
+              );
+        }
+      });
+      _showDepartmentMessage(
+        nextStatus == 'Active' ? 'Reward activated.' : 'Reward deactivated.',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showDepartmentMessage(
+        error.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
     }
   }
 
@@ -1732,17 +1882,21 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
   Future<void> _setDepartmentApprovalLadder(
     DepartmentLadderPreview ladder,
-    DepartmentLadderUpdate update,
-  ) async {
+    DepartmentLadderUpdate update, {
+    String? companyId,
+  }) async {
     try {
       await AdminWorkflowService.setDepartmentApprovalLadder(
         departmentId: ladder.departmentId,
         levels: update.levels,
         roles: update.roles,
+        companyId: companyId,
       );
       if (!mounted) return;
-      setState(() {
-        _departmentLadders = _departmentLadders.map((item) {
+      List<DepartmentLadderPreview> updateList(
+        List<DepartmentLadderPreview> source,
+      ) {
+        return source.map((item) {
           if (item.departmentId != ladder.departmentId) return item;
           return DepartmentLadderPreview(
             departmentId: item.departmentId,
@@ -1768,8 +1922,20 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
             },
           );
         }).toList();
+      }
+
+      setState(() {
+        if (companyId != null) {
+          final current = _companyDepartmentLadders[companyId] ?? const [];
+          _companyDepartmentLadders = {
+            ..._companyDepartmentLadders,
+            companyId: updateList(current),
+          };
+        } else {
+          _departmentLadders = updateList(_departmentLadders);
+        }
       });
-      unawaited(_loadAdminWorkflow());
+      unawaited(_loadAdminWorkflow(forceRefresh: true));
       _showDepartmentMessage('Department route updated successfully.');
     } catch (error) {
       if (!mounted) return;
@@ -1881,6 +2047,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   }
 
   void _openPhotoProofs() {
+    if (widget.session.isHr) return;
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => const HygPhotoProofsScreen()));
@@ -2103,9 +2270,9 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
               children: [
                 HrTopBar(
                   onOpenAssist: _openHygAssistScreen,
-                  onOpenBirthdays: _openHygBirthdaysScreen,
-                  onOpenPhotoProofs: _openPhotoProofs,
-                  onOpenTutorials: _openTutorials,
+                  onOpenBirthdays: widget.session.isAdmin ? null : _openHygBirthdaysScreen,
+                  onOpenPhotoProofs: widget.session.isHr ? null : _openPhotoProofs,
+                  onOpenTutorials: widget.session.isAdmin ? null : _openTutorials,
                   onOpenNotifications: _toggleNotificationsPopover,
                   notificationCount: AdminNotificationsService.unreadCountNotifier.value,
                   notificationsLayerLink: _notificationsLayerLink,
@@ -2116,11 +2283,31 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (_activeSection == HrSection.requests) ...[
+                        if (_activeSection == HrSection.dashboard) ...[
+                          DashboardPanel(
+                            requests: _allRequests,
+                            employees: _employees,
+                            users: _registeredUsers,
+                            rewards: _rewardsList,
+                            stores: _stores,
+                            departments: _departments,
+                            isLoadingRequests: _isLoadingRequests,
+                            isLoadingEmployees: _isLoadingEmployees,
+                            onRefreshAll: _refreshActiveSection,
+                            onNavigateSection: _selectSection,
+                            onOpenRequestsTab: (tabIndex) {
+                              _requestsInitialTab = tabIndex;
+                              _selectSection(HrSection.requests);
+                            },
+                            showRedemptions: !widget.session.isAdmin,
+                            showRequests: !widget.session.isHr,
+                          ),
+                        ] else if (_activeSection == HrSection.requests) ...[
                           RequestsHeader(
                             onRefresh: () => _loadAllRequests(forceRefresh: true),
                             requests: _allRequests,
                             stores: _stores,
+                            canEditApprovalAndProof: widget.session.isSuperAdmin,
                           ),
                           const SizedBox(height: 14),
                           RequestsPanel(
@@ -2130,7 +2317,10 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                             error: _requestsError,
                             onRefresh: () => _loadAllRequests(forceRefresh: true),
                             initialTabIndex: _requestsInitialTab,
-                            showDeleteAction: widget.session.appRole.toLowerCase() != 'hr',
+                            showDeleteAction: widget.session.isSuperAdmin,
+                            showReassignAction: widget.session.isSuperAdmin,
+                            showExcelExport: !widget.session.isAdmin,
+                            canEditApprovalAndProof: widget.session.isSuperAdmin,
                             onDeleteRequest: (String id, bool isPerk) async =>
                                 await AdminRequestsService.deleteRequest(
                                     requestId: id, isPerk: isPerk),
@@ -2200,11 +2390,14 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                             view: AdminWorkflowView.approvalRoutes,
                             candidates: _authorityCandidates,
                             storeRouteScopes: _storeRouteScopes,
+                            stores: _stores,
+                            companies: _companies,
                             clusters: _clusters,
                             areas: _areas,
                             positions: _adminPositionLevels,
                             departmentPositions: _departmentPositionCatalog,
                             ladders: _departmentLadders,
+                            companyLadders: _companyDepartmentLadders,
                             isLoading: _isLoadingAdminWorkflow,
                             error: _adminWorkflowError,
                             onRefresh: () => _loadAdminWorkflow(forceRefresh: true),
@@ -2215,7 +2408,9 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                           ),
                         ] else if (_activeSection == HrSection.employees) ...[
                           EmployeesHeader(
-                            onAddEmployee: _openAddEmployeeModal,
+                            onAddEmployee: widget.session.isAdmin
+                                ? null
+                                : _openAddEmployeeModal,
                             onRefresh: () => _loadEmployees(forceRefresh: true),
                             isRefreshing: _isLoadingEmployees,
                             onExportEmployees: _exportEmployeesExcel,
@@ -2229,6 +2424,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                             onRefresh: () => _loadEmployees(forceRefresh: true),
                             onEditEmployee: _openEditEmployeeModal,
                             onDeleteEmployee: _confirmDeleteEmployee,
+                            readOnly: widget.session.isAdmin,
                           ),
                         ] else if (_activeSection == HrSection.companies) ...[
                           CompaniesHeader(onAddCompany: _openAddCompanyModal),
@@ -2258,6 +2454,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                             onSetOffsetBalance: _setUserOffsetBalance,
                             onCreateUser: _createUnlinkedUser,
                             onDeleteUser: _deleteUser,
+                            readOnly: widget.session.isAdmin,
                           ),
                         ] else if (_activeSection == HrSection.departments) ...[
                           DepartmentsHeader(
@@ -2326,44 +2523,117 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                             canEditAndDelete: widget.session.canEditAndDeleteMasterData,
                           ),
                         ] else if (_activeSection == HrSection.rewards) ...[
-                          RewardsHeader(
-                            onAddReward: _openAddRewardModal,
-                            onRefresh: () => _loadRewards(forceRefresh: true),
-                            isRefreshing: _isLoadingRewards,
-                          ),
-                          const SizedBox(height: 14),
-                          RewardsSearchBar(
-                            controller: _rewardsSearchController,
-                            selectedCategory: _selectedRewardCategory,
-                            categories: [
-                              'All Categories',
-                              ...{
-                                for (final item in _storeInventoryProducts)
-                                  if (item.category.isNotEmpty) item.category
-                              }.toList()
-                                ..sort(),
-                            ],
-                            onChanged: (query) {
-                              setState(() {});
-                            },
-                            onCategoryChanged: (cat) {
-                              if (cat != null) {
-                                setState(() {
-                                  _selectedRewardCategory = cat;
-                                });
+                          Builder(
+                            builder: (context) {
+                              final isSuperAdmin = widget.session.isSuperAdmin;
+                              final tabs = isSuperAdmin
+                                  ? buildSuperAdminRewardTabs(_companies)
+                                  : const <RewardCompanyTab>[];
+                              final selectedTab = tabs.isNotEmpty
+                                  ? tabs.firstWhere(
+                                      (t) => t.key == _selectedRewardCompanyTabKey,
+                                      orElse: () => tabs.first,
+                                    )
+                                  : null;
+
+                              final List<RewardItem> scopedRewards;
+                              if (isSuperAdmin && selectedTab != null) {
+                                if (selectedTab.key == 'all') {
+                                  scopedRewards = _rewardsList;
+                                } else if (selectedTab.isGoldilocks) {
+                                  final idSet = selectedTab.companyIds.toSet();
+                                  scopedRewards = _rewardsList
+                                      .where((r) =>
+                                          r.companyIds.isEmpty ||
+                                          r.companyIds.any(idSet.contains))
+                                      .toList(growable: false);
+                                } else {
+                                  final idSet = selectedTab.companyIds.toSet();
+                                  scopedRewards = _rewardsList
+                                      .where((r) => r.companyIds.any(idSet.contains))
+                                      .toList(growable: false);
+                                }
+                              } else if (widget.session.isHr && _companies.isNotEmpty) {
+                                final hrCompanyIds = _companies.map((c) => c.id).toSet();
+                                scopedRewards = _rewardsList
+                                    .where((r) => r.companyIds.any(hrCompanyIds.contains))
+                                    .toList(growable: false);
+                              } else {
+                                scopedRewards = _rewardsList;
                               }
+
+                              final showGoldilocksCategories = isSuperAdmin
+                                  ? (selectedTab?.isGoldilocks ?? true)
+                                  : (widget.session.username.toLowerCase() == 'hyg_hr' ||
+                                      _companies.any((c) => isGoldilocksCompanyName(c.name)));
+
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  RewardsHeader(
+                                    onAddReward: _openAddRewardModal,
+                                    onRefresh: () => _loadRewards(forceRefresh: true),
+                                    isRefreshing: _isLoadingRewards,
+                                  ),
+                                  if (isSuperAdmin && tabs.length > 1) ...[
+                                    const SizedBox(height: 14),
+                                    RewardsCompanyTabs(
+                                      tabs: tabs,
+                                      selectedKey: selectedTab?.key ?? 'all',
+                                      rewards: _rewardsList,
+                                      onSelected: (tab) {
+                                        setState(() {
+                                          _selectedRewardCompanyTabKey = tab.key;
+                                          _selectedRewardCategory = 'All Categories';
+                                        });
+                                      },
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  RewardsSearchBar(
+                                    controller: _rewardsSearchController,
+                                    selectedCategory: _selectedRewardCategory,
+                                    categories: showGoldilocksCategories
+                                        ? [
+                                            'All Categories',
+                                            ...{
+                                              for (final item in _storeInventoryProducts)
+                                                if (item.category.isNotEmpty) item.category
+                                            }.toList()
+                                              ..sort(),
+                                          ]
+                                        : const [],
+                                    onChanged: (query) {
+                                      setState(() {});
+                                    },
+                                    onCategoryChanged: (cat) {
+                                      if (cat != null) {
+                                        setState(() {
+                                          _selectedRewardCategory = cat;
+                                        });
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(height: 14),
+                                  RewardsPanel(
+                                    rewards: scopedRewards,
+                                    searchQuery: _rewardsSearchController.text,
+                                    selectedCategory: showGoldilocksCategories
+                                        ? _selectedRewardCategory
+                                        : 'All Categories',
+                                    inventoryProducts: _storeInventoryProducts,
+                                    companies: _companies,
+                                    showCompanyBadges: isSuperAdmin &&
+                                        _selectedRewardCompanyTabKey == 'all',
+                                    isLoading: _isLoadingRewards,
+                                    onRefresh: () => _loadRewards(forceRefresh: true),
+                                    onEditReward: (item) => _openAddRewardModal(item),
+                                    onDeleteReward: _confirmDeleteReward,
+                                    onToggleStatus: _toggleRewardStatus,
+                                  ),
+                                ],
+                              );
                             },
-                          ),
-                          const SizedBox(height: 14),
-                          RewardsPanel(
-                            rewards: _rewardsList,
-                            searchQuery: _rewardsSearchController.text,
-                            selectedCategory: _selectedRewardCategory,
-                            inventoryProducts: _storeInventoryProducts,
-                            isLoading: _isLoadingRewards,
-                            onRefresh: () => _loadRewards(forceRefresh: true),
-                            onEditReward: (item) => _openAddRewardModal(item),
-                            onDeleteReward: _confirmDeleteReward,
                           ),
                         ] else if (_activeSection == HrSection.pointsManagement) ...[
                           PointsManagementHeader(
@@ -2383,7 +2653,10 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                         ] else if (_activeSection == HrSection.rewardsReports) ...[
                           const RewardsReportsScreen(),
                         ] else if (_activeSection == HrSection.eventsAndActivities) ...[
-                          const EventsAndActivitiesScreen(),
+                          EventsAndActivitiesScreen(
+                            session: widget.session,
+                            companies: _companies,
+                          ),
                         ] else if (_activeSection == HrSection.auditTrail) ...[
                           AuditTrailScreen(session: widget.session),
                         ],
@@ -2457,8 +2730,16 @@ class HrSidebar extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (session.canManageAdminSettings ||
-                      session.appRole.toLowerCase() == 'hr')
+                  if (session.isSuperAdmin ||
+                      session.isAdmin ||
+                      session.isHr)
+                    HrNavItem(
+                      icon: Icons.dashboard_outlined,
+                      label: 'Dashboard',
+                      active: activeSection == HrSection.dashboard,
+                      onTap: () => onSelectSection(HrSection.dashboard),
+                    ),
+                  if (session.isSuperAdmin || session.isAdmin)
                     HrNavItem(
                       icon: Icons.inbox_outlined,
                       label: 'All Requests',
@@ -2498,108 +2779,110 @@ class HrSidebar extends StatelessWidget {
                       onTap: () =>
                           onSelectSection(HrSection.approverAssignments),
                     ),
+                  ],
+                  if (session.canManageAdminSettings || session.isAdmin)
                     HrNavItem(
                       icon: Icons.manage_accounts_outlined,
                       label: 'Users',
                       active: activeSection == HrSection.users,
                       onTap: () => onSelectSection(HrSection.users),
                     ),
-                  ],
-                  if (session.canManageAdminSettings ||
-                      session.appRole.toLowerCase() == 'hr')
+                  if (session.canManageAdminSettings || session.isHr)
                     HrNavItem(
                       icon: Icons.event_available_outlined,
                       label: 'Events and Activities',
                       active: activeSection == HrSection.eventsAndActivities,
                       onTap: () => onSelectSection(HrSection.eventsAndActivities),
                     ),
-                  HrNavDropdown(
-                    icon: Icons.inventory_2_outlined,
-                    label: 'Master Data',
-                    active: {
-                      if (session.canManageAdminSettings) HrSection.departments,
-                      HrSection.positions,
-                      HrSection.stores,
-                      HrSection.clusters,
-                    }.contains(activeSection),
-                    items: [
-                      if (session.canManageAdminSettings)
+                  if (!session.isAdmin) ...[
+                    HrNavDropdown(
+                      icon: Icons.inventory_2_outlined,
+                      label: 'Master Data',
+                      active: {
+                        if (session.canManageAdminSettings) HrSection.departments,
+                        HrSection.positions,
+                        HrSection.stores,
+                        HrSection.clusters,
+                      }.contains(activeSection),
+                      items: [
+                        if (session.canManageAdminSettings)
+                          HrDropdownItem(
+                            icon: Icons.account_tree_outlined,
+                            label: 'Departments',
+                            active: activeSection == HrSection.departments,
+                            onTap: () => onSelectSection(HrSection.departments),
+                          ),
                         HrDropdownItem(
-                          icon: Icons.account_tree_outlined,
-                          label: 'Departments',
-                          active: activeSection == HrSection.departments,
-                          onTap: () => onSelectSection(HrSection.departments),
+                          icon: Icons.badge_outlined,
+                          label: 'Positions',
+                          active: activeSection == HrSection.positions,
+                          onTap: () => onSelectSection(HrSection.positions),
                         ),
-                      HrDropdownItem(
-                        icon: Icons.badge_outlined,
-                        label: 'Positions',
-                        active: activeSection == HrSection.positions,
-                        onTap: () => onSelectSection(HrSection.positions),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.store_mall_directory_outlined,
-                        label: 'Stores',
-                        active: activeSection == HrSection.stores,
-                        onTap: () => onSelectSection(HrSection.stores),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.hub_outlined,
-                        label: 'Cluster / Area',
-                        active: activeSection == HrSection.clusters,
-                        onTap: () => onSelectSection(HrSection.clusters),
-                      ),
-                    ],
-                  ),
-                  HrNavDropdown(
-                    icon: Icons.redeem_outlined,
-                    label: 'Rewards System',
-                    active: {
-                      HrSection.rewards,
-                      HrSection.pointsManagement,
-                      HrSection.redemptionRequests,
-                      HrSection.badges,
-                      HrSection.trainings,
-                      HrSection.rewardsReports,
-                    }.contains(activeSection),
-                    items: [
-                      HrDropdownItem(
-                        icon: Icons.toll_outlined,
-                        label: 'Points Management',
-                        active: activeSection == HrSection.pointsManagement,
-                        onTap: () => onSelectSection(HrSection.pointsManagement),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.emoji_events_outlined,
-                        label: 'Rewards',
-                        active: activeSection == HrSection.rewards,
-                        onTap: () => onSelectSection(HrSection.rewards),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.card_giftcard_outlined,
-                        label: 'Redemption Requests',
-                        active: activeSection == HrSection.redemptionRequests,
-                        onTap: () => onSelectSection(HrSection.redemptionRequests),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.verified_outlined,
-                        label: 'Badges',
-                        active: activeSection == HrSection.badges,
-                        onTap: () => onSelectSection(HrSection.badges),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.school_outlined,
-                        label: 'Trainings',
-                        active: activeSection == HrSection.trainings,
-                        onTap: () => onSelectSection(HrSection.trainings),
-                      ),
-                      HrDropdownItem(
-                        icon: Icons.bar_chart_outlined,
-                        label: 'Reports',
-                        active: activeSection == HrSection.rewardsReports,
-                        onTap: () => onSelectSection(HrSection.rewardsReports),
-                      ),
-                    ],
-                  ),
+                        HrDropdownItem(
+                          icon: Icons.store_mall_directory_outlined,
+                          label: 'Stores',
+                          active: activeSection == HrSection.stores,
+                          onTap: () => onSelectSection(HrSection.stores),
+                        ),
+                        HrDropdownItem(
+                          icon: Icons.hub_outlined,
+                          label: 'Cluster / Area',
+                          active: activeSection == HrSection.clusters,
+                          onTap: () => onSelectSection(HrSection.clusters),
+                        ),
+                      ],
+                    ),
+                    HrNavDropdown(
+                      icon: Icons.redeem_outlined,
+                      label: 'Rewards System',
+                      active: {
+                        HrSection.rewards,
+                        HrSection.pointsManagement,
+                        HrSection.redemptionRequests,
+                        HrSection.badges,
+                        HrSection.trainings,
+                        HrSection.rewardsReports,
+                      }.contains(activeSection),
+                      items: [
+                        HrDropdownItem(
+                          icon: Icons.toll_outlined,
+                          label: 'Points Management',
+                          active: activeSection == HrSection.pointsManagement,
+                          onTap: () => onSelectSection(HrSection.pointsManagement),
+                        ),
+                        HrDropdownItem(
+                          icon: Icons.emoji_events_outlined,
+                          label: 'Rewards',
+                          active: activeSection == HrSection.rewards,
+                          onTap: () => onSelectSection(HrSection.rewards),
+                        ),
+                        HrDropdownItem(
+                          icon: Icons.card_giftcard_outlined,
+                          label: 'Redemption Requests',
+                          active: activeSection == HrSection.redemptionRequests,
+                          onTap: () => onSelectSection(HrSection.redemptionRequests),
+                        ),
+                        HrDropdownItem(
+                          icon: Icons.verified_outlined,
+                          label: 'Badges',
+                          active: activeSection == HrSection.badges,
+                          onTap: () => onSelectSection(HrSection.badges),
+                        ),
+                        HrDropdownItem(
+                          icon: Icons.school_outlined,
+                          label: 'Trainings',
+                          active: activeSection == HrSection.trainings,
+                          onTap: () => onSelectSection(HrSection.trainings),
+                        ),
+                        HrDropdownItem(
+                          icon: Icons.bar_chart_outlined,
+                          label: 'Reports',
+                          active: activeSection == HrSection.rewardsReports,
+                          onTap: () => onSelectSection(HrSection.rewardsReports),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (session.canManageAdminSettings)
                     HrNavItem(
                       icon: Icons.manage_search_outlined,
@@ -2962,6 +3245,7 @@ class _SidebarHoverItemState extends State<_SidebarHoverItem> {
 }
 
 enum HrSection {
+  dashboard,
   requests,
   approvalRoutes,
   authorityLevels,
@@ -3035,30 +3319,36 @@ class HrTopBar extends StatelessWidget {
       child: Row(
         children: [
           const Spacer(),
-          TopIconButton(
-            icon: Icons.photo_library_outlined,
-            tooltip: 'Photo Proofs',
-            onTap: onOpenPhotoProofs,
-          ),
-          const SizedBox(width: 10),
-          TopIconButton(
-            icon: Icons.cake_outlined,
-            tooltip: 'Upcoming Birthdays',
-            onTap: onOpenBirthdays,
-          ),
-          const SizedBox(width: 10),
+          if (onOpenPhotoProofs != null) ...[
+            TopIconButton(
+              icon: Icons.photo_library_outlined,
+              tooltip: 'Photo Proofs',
+              onTap: onOpenPhotoProofs,
+            ),
+            const SizedBox(width: 10),
+          ],
+          if (onOpenBirthdays != null) ...[
+            TopIconButton(
+              icon: Icons.cake_outlined,
+              tooltip: 'Upcoming Birthdays',
+              onTap: onOpenBirthdays,
+            ),
+            const SizedBox(width: 10),
+          ],
           TopIconButton(
             icon: Icons.auto_awesome,
             filled: true,
             tooltip: 'HYG Assist',
             onTap: onOpenAssist,
           ),
-          const SizedBox(width: 10),
-          TopIconButton(
-            customIcon: const HygTutorialsIcon(),
-            tooltip: 'HYG Portal Tutorials',
-            onTap: onOpenTutorials,
-          ),
+          if (onOpenTutorials != null) ...[
+            const SizedBox(width: 10),
+            TopIconButton(
+              customIcon: const HygTutorialsIcon(),
+              tooltip: 'HYG Portal Tutorials',
+              onTap: onOpenTutorials,
+            ),
+          ],
           const SizedBox(width: 10),
           Container(
             height: 38,

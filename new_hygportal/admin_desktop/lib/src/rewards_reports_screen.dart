@@ -95,6 +95,8 @@ class _RewardsReportsSnapshot {
 class RewardsReportsScreen extends StatefulWidget {
   const RewardsReportsScreen({super.key});
 
+  static void invalidateCache() => _RewardsReportsScreenState.invalidateCache();
+
   @override
   State<RewardsReportsScreen> createState() => _RewardsReportsScreenState();
 }
@@ -102,6 +104,10 @@ class RewardsReportsScreen extends StatefulWidget {
 class _RewardsReportsScreenState extends State<RewardsReportsScreen> {
   static _RewardsReportsSnapshot? _cachedSnapshot;
   static const Duration _cacheTtl = Duration(minutes: 5);
+
+  static void invalidateCache() {
+    _cachedSnapshot = null;
+  }
 
   String _selectedTimeframe = 'All Time';
   String? _selectedDepartment;
@@ -264,8 +270,24 @@ class _RewardsReportsScreenState extends State<RewardsReportsScreen> {
           if ((e.email ?? '').trim().isNotEmpty)
             e.email!.trim().toLowerCase(): e,
       };
+      final empNamesLower = <String>{
+        for (final e in employees)
+          if (e.name.trim().isNotEmpty) e.name.trim().toLowerCase(),
+      };
 
-      final enrichedAccounts = rawAccounts.map((acc) {
+      final scopedRawAccounts = employees.isEmpty
+          ? rawAccounts
+          : rawAccounts.where((acc) {
+              final empIdKey = (acc['employee_id']?.toString() ?? '').trim().toLowerCase();
+              final emailKey = (acc['employee_email']?.toString() ?? '').trim().toLowerCase();
+              if (empIdKey.isNotEmpty && empById.containsKey(empIdKey)) return true;
+              if (emailKey.isNotEmpty && empByEmail.containsKey(emailKey)) return true;
+              final nameKey = (acc['employee_name']?.toString() ?? '').trim().toLowerCase();
+              if (nameKey.isNotEmpty && empNamesLower.contains(nameKey)) return true;
+              return false;
+            }).toList();
+
+      final enrichedAccounts = scopedRawAccounts.map((acc) {
         final copy = Map<String, dynamic>.from(acc);
         final empIdKey = (copy['employee_id']?.toString() ?? '').trim().toLowerCase();
         final emailKey = (copy['employee_email']?.toString() ?? '').trim().toLowerCase();
@@ -319,7 +341,19 @@ class _RewardsReportsScreenState extends State<RewardsReportsScreen> {
         }
       }
 
-      final mappedTransactions = rawTxRows.map((tx) {
+      final scopedRawTxRows = employees.isEmpty
+          ? rawTxRows
+          : rawTxRows.where((tx) {
+              for (final keyField in ['employee_id', 'user_profile_id', 'auth_user_id', 'account_id']) {
+                final k = (tx[keyField]?.toString() ?? '').trim().toLowerCase();
+                if (k.isNotEmpty && empNameMap.containsKey(k)) return true;
+              }
+              final empName = (tx['employee'] ?? tx['employee_name'] ?? '').toString().trim().toLowerCase();
+              if (empName.isNotEmpty && empNamesLower.contains(empName)) return true;
+              return false;
+            }).toList();
+
+      final mappedTransactions = scopedRawTxRows.map((tx) {
         final rawId = tx['id']?.toString() ?? '';
         final shortId = rawId.length >= 8
             ? 'TX-${rawId.substring(0, 8).toUpperCase()}'

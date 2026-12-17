@@ -586,7 +586,7 @@ class CompanyAvatar extends StatelessWidget {
   }
 }
 
-class CompaniesPanel extends StatelessWidget {
+class CompaniesPanel extends StatefulWidget {
   const CompaniesPanel({
     required this.companies,
     required this.isLoading,
@@ -605,7 +605,34 @@ class CompaniesPanel extends StatelessWidget {
   final ValueChanged<CompanyPreview> onEditCompany;
 
   @override
+  State<CompaniesPanel> createState() => _CompaniesPanelState();
+}
+
+class _CompaniesPanelState extends State<CompaniesPanel> {
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<CompanyPreview> get _filteredCompanies {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return widget.companies;
+    return widget.companies.where((c) {
+      return c.name.toLowerCase().contains(q) ||
+          c.initials.toLowerCase().contains(q) ||
+          c.contactNumber.toLowerCase().contains(q) ||
+          c.address.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final filtered = _filteredCompanies;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -617,36 +644,36 @@ class CompaniesPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(
-                flex: 4,
-                child: FilterBox(
-                  icon: Icons.search,
-                  label:
-                      'Search company name, code, contact number, or address',
+              Expanded(
+                child: TableSearchField(
+                  controller: _searchController,
+                  hint: 'Search company name, code, contact number, or address',
+                  onChanged: (value) => setState(() => _query = value),
+                  onClear: () {
+                    _searchController.clear();
+                    setState(() => _query = '');
+                  },
                 ),
               ),
               const SizedBox(width: 12),
-              const Expanded(
-                flex: 2,
-                child: FilterBox(
-                  label: 'All Contacts',
-                  trailing: Icons.keyboard_arrow_down,
+              OutlinedButton.icon(
+                onPressed: widget.isLoading ? null : widget.onRefresh,
+                icon: Icon(
+                  widget.isLoading ? Icons.sync : Icons.refresh_rounded,
+                  size: 16,
                 ),
-              ),
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 96,
-                child: YellowActionButton(
-                  label: 'Filter',
-                  onPressed: onRefresh,
-                ),
-              ),
-              const SizedBox(width: 10),
-              SizedBox(
-                width: 96,
-                child: OutlineActionButton(
-                  label: 'Reset',
-                  onPressed: onRefresh,
+                label: Text(widget.isLoading ? 'Refreshing...' : 'Refresh'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: HygColors.ink,
+                  side: const BorderSide(color: HygColors.border),
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
             ],
@@ -654,35 +681,46 @@ class CompaniesPanel extends StatelessWidget {
           const SizedBox(height: 18),
           const CompanyTableHeader(),
           const SizedBox(height: 8),
-          if (isLoading)
+          if (widget.isLoading)
             const EmployeesStateMessage(
               icon: Icons.sync,
               title: 'Loading companies',
               message: 'Getting company records from Supabase.',
             )
-          else if (error != null)
+          else if (widget.error != null)
             EmployeesStateMessage(
               icon: Icons.warning_amber_rounded,
               title: 'Could not load companies',
-              message: error!,
+              message: widget.error!,
               actionLabel: 'Retry',
-              onAction: onRefresh,
+              onAction: widget.onRefresh,
             )
-          else if (companies.isEmpty)
+          else if (widget.companies.isEmpty)
             EmployeesStateMessage(
               icon: Icons.business_outlined,
               title: 'No companies found',
               message: 'No company records are available yet.',
               actionLabel: 'Refresh',
-              onAction: onRefresh,
+              onAction: widget.onRefresh,
+            )
+          else if (filtered.isEmpty)
+            EmployeesStateMessage(
+              icon: Icons.search_off_rounded,
+              title: 'No matching companies',
+              message: 'Try adjusting your search query.',
+              actionLabel: 'Clear search',
+              onAction: () {
+                _searchController.clear();
+                setState(() => _query = '');
+              },
             )
           else
             ...List.generate(
-              companies.length,
+              filtered.length,
               (index) => CompanyTableRow(
-                company: companies[index],
-                onDelete: () => onDeleteCompany(companies[index]),
-                onEdit: () => onEditCompany(companies[index]),
+                company: filtered[index],
+                onDelete: () => widget.onDeleteCompany(filtered[index]),
+                onEdit: () => widget.onEditCompany(filtered[index]),
               ),
             ),
         ],

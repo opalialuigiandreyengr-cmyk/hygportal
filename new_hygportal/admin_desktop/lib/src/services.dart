@@ -102,7 +102,26 @@ class AdminAuthService {
     }
   }
 
-  static Future<void> signOut() => _client.auth.signOut();
+  static Future<void> signOut() async {
+    EmployeeDirectoryService.invalidateCache();
+    CompanyDirectoryService.invalidateCache();
+    DepartmentDirectoryService.invalidateCache();
+    PositionDirectoryService.invalidateCache();
+    StoreDirectoryService.invalidateCache();
+    ClusterDirectoryService.invalidateCache();
+    AreaDirectoryService.invalidateCache();
+    RegisteredUsersService.invalidateCache();
+    AdminRequestsService.invalidateCache();
+    PortalEventActivityService.invalidateCache();
+    TutorialService.invalidateCache();
+    PointsManagementPanel.invalidateCache();
+    RewardService.invalidateCache();
+    RewardRedemptionService.invalidateCache();
+    BadgesDatabaseService.invalidateCache();
+    TrainingsDatabaseService.invalidateCache();
+    RewardsReportsScreen.invalidateCache();
+    await _client.auth.signOut();
+  }
 }
 
 class AdminLoginSession {
@@ -111,17 +130,24 @@ class AdminLoginSession {
   final String username;
   final String appRole;
 
-  bool get canManageAdminSettings {
-    final role = appRole.toLowerCase();
-    return role == 'admin' || role == 'super_admin';
+  bool get isSuperAdmin {
+    return appRole.toLowerCase() == 'super_admin';
+  }
+
+  bool get isAdmin {
+    return appRole.toLowerCase() == 'admin';
   }
 
   bool get isHr {
     return appRole.toLowerCase() == 'hr';
   }
 
+  bool get canManageAdminSettings {
+    return isSuperAdmin;
+  }
+
   bool get canEditAndDeleteMasterData {
-    return canManageAdminSettings;
+    return isSuperAdmin;
   }
 }
 
@@ -381,6 +407,7 @@ class EmployeeDirectoryService {
           mergedRow,
           storeName: await _loadEmployeeStoreName(cleanId),
           additionalStores: await _loadEmployeeAssignedStores(cleanId),
+          additionalRoleAssignments: await _loadEmployeeRoleAssignments(cleanId),
         );
       }
     } catch (e) {
@@ -402,6 +429,7 @@ class EmployeeDirectoryService {
             merged,
             storeName: await _loadEmployeeStoreName(cleanId),
             additionalStores: await _loadEmployeeAssignedStores(cleanId),
+            additionalRoleAssignments: await _loadEmployeeRoleAssignments(cleanId),
           );
         }
       } catch (e) {
@@ -420,6 +448,7 @@ class EmployeeDirectoryService {
           mergedCached,
           storeName: await _loadEmployeeStoreName(cleanId),
           additionalStores: await _loadEmployeeAssignedStores(cleanId),
+          additionalRoleAssignments: await _loadEmployeeRoleAssignments(cleanId),
         );
       }
     }
@@ -521,6 +550,15 @@ class EmployeeDirectoryService {
       employeeId: employeeId,
       payload: payload,
     );
+    try {
+      await _setEmployeeRoleAssignments(
+        employeeId: employeeId,
+        assignments: payload.additionalRoleAssignments,
+      );
+    } catch (e) {
+      debugPrint('[EmployeeDirectoryService] _setEmployeeRoleAssignments error: $e');
+      if (payload.additionalRoleAssignments.isNotEmpty) rethrow;
+    }
     return employeeId;
   }
 
@@ -659,6 +697,15 @@ class EmployeeDirectoryService {
     } catch (e) {
       debugPrint('[EmployeeDirectoryService] _setEmployeeStore non-fatal error: $e');
     }
+    try {
+      await _setEmployeeRoleAssignments(
+        employeeId: id,
+        assignments: payload.additionalRoleAssignments,
+      );
+    } catch (e) {
+      debugPrint('[EmployeeDirectoryService] _setEmployeeRoleAssignments error: $e');
+      if (payload.additionalRoleAssignments.isNotEmpty) rethrow;
+    }
     return response.toString();
   }
 
@@ -746,6 +793,52 @@ class EmployeeDirectoryService {
             .where((row) => row['is_primary'] != true)
             .map((row) => row['store_name']?.toString().trim() ?? '')
             .where((name) => name.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static Future<void> _setEmployeeRoleAssignments({
+    required String employeeId,
+    required List<EmployeeRoleAssignment> assignments,
+  }) async {
+    await _client.rpc(
+      'hr_set_employee_role_assignments',
+      params: {
+        'p_username': AppConfig.hrUsername,
+        'p_password': AppConfig.hrPassword,
+        'p_employee_id': employeeId,
+        'p_assignments': assignments.map((a) => a.toJson()).toList(),
+      },
+    );
+  }
+
+  static Future<List<EmployeeRoleAssignment>> _loadEmployeeRoleAssignments(
+    String employeeId,
+  ) async {
+    try {
+      final response = await _client.rpc(
+        'hr_get_employee_role_assignments',
+        params: {
+          'p_username': AppConfig.hrUsername,
+          'p_password': AppConfig.hrPassword,
+          'p_employee_id': employeeId,
+        },
+      );
+      if (response is List) {
+        return response
+            .whereType<Map<String, dynamic>>()
+            .map(
+              (row) => EmployeeRoleAssignment(
+                companyName: row['company_name']?.toString().trim() ?? '',
+                departmentName: row['department_name']?.toString().trim() ?? '',
+                positionName: row['position_name']?.toString().trim() ?? '',
+              ),
+            )
+            .where(
+              (a) => a.companyName.isNotEmpty && a.positionName.isNotEmpty,
+            )
             .toList();
       }
     } catch (_) {}
@@ -894,6 +987,7 @@ class EmployeeDirectoryService {
     Map<String, dynamic> row, {
     String? storeName,
     List<String> additionalStores = const [],
+    List<EmployeeRoleAssignment> additionalRoleAssignments = const [],
   }) {
     return EmployeeProfileDetails(
       idNumber: _nullableString(row['employee_no']),
@@ -950,6 +1044,7 @@ class EmployeeDirectoryService {
                   .where((e) => e.isNotEmpty)
                   .toList() ??
               const []),
+      additionalRoleAssignments: additionalRoleAssignments,
       positionName: _nullableString(
         row['position_name'] ?? row['position'] ?? row['positionName'],
       ),
@@ -1242,6 +1337,13 @@ class CompanyDirectoryService {
   static void invalidateCache() {
     _cachedCompanies = null;
     _lastFetchTime = null;
+    unawaited(LocalSyncService.cacheRows('company_cache', const []));
+    unawaited(
+      LocalSyncService.setCacheTimestamp(
+        'company_cache',
+        DateTime.fromMillisecondsSinceEpoch(0),
+      ),
+    );
   }
 
   static Future<List<CompanyPreview>> loadLocalCompanies() async {
@@ -1251,7 +1353,10 @@ class CompanyDirectoryService {
     try {
       final cached = await LocalSyncService.loadCachedRows('company_cache');
       if (cached.isNotEmpty) {
-        final list = cached.map(CompanyDirectoryService._fromRow).toList(growable: false);
+        final list = cached
+            .map(CompanyDirectoryService._fromRow)
+            .where((c) => c.status == 'active')
+            .toList(growable: false);
         _cachedCompanies = list;
         return list;
       }
@@ -1264,17 +1369,20 @@ class CompanyDirectoryService {
     void Function(Object error)? onError,
     bool forceRefresh = false,
   }) async {
-    List<CompanyPreview>? current = _cachedCompanies;
-    if (current == null || current.isEmpty) {
-      current = await loadLocalCompanies();
-    }
-    if (current.isNotEmpty) {
-      onData(current, isFresh: false);
+    List<CompanyPreview>? current = forceRefresh ? null : _cachedCompanies;
+    if (!forceRefresh) {
+      if (current == null || current.isEmpty) {
+        current = await loadLocalCompanies();
+      }
+      if (current.isNotEmpty) {
+        onData(current, isFresh: false);
+      }
     }
 
     _lastFetchTime ??= await LocalSyncService.getCacheTimestamp('company_cache');
 
     final isWithinDeduping = !forceRefresh &&
+        current != null &&
         current.isNotEmpty &&
         _lastFetchTime != null &&
         DateTime.now().difference(_lastFetchTime!) < _dedupingInterval;
@@ -1288,7 +1396,9 @@ class CompanyDirectoryService {
         final result = await _inFlightFetch!;
         onData(result, isFresh: true);
       } catch (e) {
-        if (current.isEmpty && onError != null) onError(e);
+        if ((forceRefresh || current == null || current.isEmpty) && onError != null) {
+          onError(e);
+        }
       }
       return;
     }
@@ -1302,7 +1412,9 @@ class CompanyDirectoryService {
       onData(fresh, isFresh: true);
     } catch (e) {
       debugPrint('[CompanyDirectoryService] SWR revalidation error: $e');
-      if (current.isEmpty && onError != null) onError(e);
+      if ((forceRefresh || current == null || current.isEmpty) && onError != null) {
+        onError(e);
+      }
     } finally {
       _inFlightFetch = null;
     }
@@ -1332,7 +1444,10 @@ class CompanyDirectoryService {
       }
       final cached = await LocalSyncService.loadCachedRows('company_cache');
       if (cached.isNotEmpty) {
-        final list = cached.map(CompanyDirectoryService._fromRow).toList(growable: false);
+        final list = cached
+            .map(CompanyDirectoryService._fromRow)
+            .where((c) => c.status == 'active')
+            .toList(growable: false);
         _cachedCompanies = list;
         return list;
       }
@@ -1359,6 +1474,7 @@ class CompanyDirectoryService {
       unawaited(LocalSyncService.syncNow());
       return rows
           .map(CompanyDirectoryService._fromRow)
+          .where((c) => c.status == 'active')
           .toList(growable: false);
     }
     return const [];
@@ -4016,6 +4132,8 @@ class AdminWorkflowService {
   static List<StoreRouteScopePreview>? _cachedStoreRouteScopes;
   static List<AdminPositionAuthorityPreview>? _cachedPositionAuthorities;
   static List<DepartmentLadderPreview>? _cachedDepartmentLadders;
+  static final Map<String, List<DepartmentLadderPreview>>
+      _cachedCompanyDepartmentLadders = {};
   static DateTime? _lastFetchTime;
   static const Duration _dedupingInterval = Duration(minutes: 5);
 
@@ -4024,6 +4142,7 @@ class AdminWorkflowService {
     _cachedStoreRouteScopes = null;
     _cachedPositionAuthorities = null;
     _cachedDepartmentLadders = null;
+    _cachedCompanyDepartmentLadders.clear();
     _lastFetchTime = null;
   }
 
@@ -4142,22 +4261,52 @@ class AdminWorkflowService {
   }
 
   static Future<List<DepartmentLadderPreview>>
-  loadDepartmentApprovalLadders({bool forceRefresh = false}) async {
-    if (!forceRefresh && _cachedDepartmentLadders != null && _lastFetchTime != null) {
+  loadDepartmentApprovalLadders({
+    bool forceRefresh = false,
+    String? companyId,
+  }) async {
+    if (!forceRefresh && _lastFetchTime != null) {
       if (DateTime.now().difference(_lastFetchTime!) < _dedupingInterval) {
-        return _cachedDepartmentLadders!;
+        if (companyId == null && _cachedDepartmentLadders != null) {
+          return _cachedDepartmentLadders!;
+        }
+        if (companyId != null &&
+            _cachedCompanyDepartmentLadders.containsKey(companyId)) {
+          return _cachedCompanyDepartmentLadders[companyId]!;
+        }
       }
     }
-    final response = await _client.rpc(
-      'hr_admin_department_approval_ladders',
-      params: _credentials,
-    );
+    final params = <String, dynamic>{
+      ..._credentials,
+      if (companyId != null) 'p_company_id': companyId,
+    };
+    dynamic response;
+    try {
+      response = await _client.rpc(
+        'hr_admin_department_approval_ladders',
+        params: params,
+      );
+    } catch (error) {
+      // Fallback for older DB schema before migration 0239 is applied
+      if (companyId != null && error.toString().contains('PGRST202')) {
+        response = await _client.rpc(
+          'hr_admin_department_approval_ladders',
+          params: _credentials,
+        );
+      } else {
+        rethrow;
+      }
+    }
     if (response is! List) return const [];
     final list = response
         .whereType<Map<String, dynamic>>()
         .map(_departmentLadderFromRow)
         .toList();
-    _cachedDepartmentLadders = list;
+    if (companyId == null) {
+      _cachedDepartmentLadders = list;
+    } else {
+      _cachedCompanyDepartmentLadders[companyId] = list;
+    }
     _lastFetchTime = DateTime.now();
     return list;
   }
@@ -4166,15 +4315,17 @@ class AdminWorkflowService {
     required String departmentId,
     required List<int> levels,
     required Map<int, String> roles,
+    String? companyId,
   }) async {
     invalidateCache();
-    final params = {
+    final params = <String, dynamic>{
       ..._credentials,
       'p_department_id': departmentId,
       'p_levels': levels,
       'p_roles': roles.map((level, positionId) {
         return MapEntry(level.toString(), positionId);
       }),
+      if (companyId != null) 'p_company_id': companyId,
     };
 
     try {
@@ -4191,6 +4342,7 @@ class AdminWorkflowService {
             ..._credentials,
             'p_department_id': departmentId,
             'p_levels': levels,
+            if (companyId != null) 'p_company_id': companyId,
           },
         )).toString();
       }
@@ -5600,6 +5752,34 @@ class RewardService {
     _lastFetchTime = null;
   }
 
+  static List<String> _parseCompanyIds(dynamic raw) {
+    if (raw is List) {
+      return raw
+          .map((e) => e?.toString().trim() ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+    }
+    return const [];
+  }
+
+  static RewardItem _fromRow(
+    Map<String, dynamic> map, {
+    String? fallbackImageUrl,
+  }) {
+    return RewardItem(
+      id: map['id']?.toString() ?? '',
+      productName: map['product_name']?.toString() ?? '',
+      stocks: (map['stocks'] as num?)?.toInt() ?? 0,
+      pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
+      status: map['status']?.toString() ?? 'Active',
+      imageUrl: map['image_url']?.toString() ?? fallbackImageUrl,
+      companyIds: _parseCompanyIds(map['company_ids']),
+      createdAt: map['created_at'] != null
+          ? DateTime.tryParse(map['created_at'].toString())
+          : null,
+    );
+  }
+
   static Future<List<RewardItem>> loadLocalRewards() async {
     if (_cachedRewards != null && _cachedRewards!.isNotEmpty) {
       return _cachedRewards!;
@@ -5607,18 +5787,7 @@ class RewardService {
     try {
       final cachedRows = await LocalSyncService.loadCachedRows('rewards_cache');
       if (cachedRows.isNotEmpty) {
-        final list = cachedRows.map((map) {
-          return RewardItem(
-            id: map['id']?.toString() ?? '',
-            productName: map['product_name']?.toString() ?? '',
-            stocks: (map['stocks'] as num?)?.toInt() ?? 0,
-            pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
-            status: map['status']?.toString() ?? 'Active',
-            createdAt: map['created_at'] != null
-                ? DateTime.tryParse(map['created_at'].toString())
-                : null,
-          );
-        }).toList();
+        final list = cachedRows.map(_fromRow).toList();
         _cachedRewards = list;
         return list;
       }
@@ -5709,19 +5878,7 @@ class RewardService {
       if (response is List) {
         final rows = response.whereType<Map<String, dynamic>>().toList();
         unawaited(LocalSyncService.cacheRows('rewards_cache', rows));
-        return rows.map((map) {
-          return RewardItem(
-            id: map['id']?.toString() ?? '',
-            productName: map['product_name']?.toString() ?? '',
-            stocks: (map['stocks'] as num?)?.toInt() ?? 0,
-            pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
-            status: map['status']?.toString() ?? 'Active',
-            imageUrl: map['image_url']?.toString(),
-            createdAt: map['created_at'] != null
-                ? DateTime.tryParse(map['created_at'].toString())
-                : null,
-          );
-        }).toList();
+        return rows.map(_fromRow).toList();
       }
       return [];
     } catch (_) {
@@ -5776,6 +5933,7 @@ class RewardService {
     required int pointsValue,
     String status = 'Active',
     String? imageUrl,
+    List<String> companyIds = const [],
   }) async {
     invalidateCache();
     try {
@@ -5791,21 +5949,12 @@ class RewardService {
           'p_points_value': pointsValue,
           'p_status': status,
           'p_image_url': remoteImageUrl,
+          'p_company_ids': companyIds,
         },
       );
       if (response is List && response.isNotEmpty) {
         final map = response.first as Map<String, dynamic>;
-        return RewardItem(
-          id: map['id']?.toString() ?? '',
-          productName: map['product_name']?.toString() ?? '',
-          stocks: (map['stocks'] as num?)?.toInt() ?? 0,
-          pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
-          status: map['status']?.toString() ?? 'Active',
-          imageUrl: map['image_url']?.toString() ?? remoteImageUrl,
-          createdAt: map['created_at'] != null
-              ? DateTime.tryParse(map['created_at'].toString())
-              : null,
-        );
+        return _fromRow(map, fallbackImageUrl: remoteImageUrl);
       }
       return null;
     } catch (e) {
@@ -5820,6 +5969,7 @@ class RewardService {
     required int pointsValue,
     String status = 'Active',
     String? imageUrl,
+    List<String>? companyIds,
   }) async {
     invalidateCache();
     try {
@@ -5833,21 +5983,12 @@ class RewardService {
           'p_points_value': pointsValue,
           'p_status': status,
           'p_image_url': remoteImageUrl,
+          if (companyIds != null) 'p_company_ids': companyIds,
         },
       );
       if (response is List && response.isNotEmpty) {
         final map = response.first as Map<String, dynamic>;
-        return RewardItem(
-          id: map['id']?.toString() ?? '',
-          productName: map['product_name']?.toString() ?? '',
-          stocks: (map['stocks'] as num?)?.toInt() ?? 0,
-          pointsValue: (map['points_value'] as num?)?.toInt() ?? 0,
-          status: map['status']?.toString() ?? 'Active',
-          imageUrl: map['image_url']?.toString() ?? remoteImageUrl,
-          createdAt: map['created_at'] != null
-              ? DateTime.tryParse(map['created_at'].toString())
-              : null,
-        );
+        return _fromRow(map, fallbackImageUrl: remoteImageUrl);
       }
       return null;
     } catch (e) {
@@ -6723,6 +6864,14 @@ class BadgesDatabaseService {
 // ==========================================
 class TutorialService {
   static final _client = Supabase.instance.client;
+  static List<PortalTutorialItem>? _cachedTutorials;
+  static DateTime? _tutorialsLastFetched;
+  static const Duration _dedupingInterval = Duration(minutes: 5);
+
+  static void invalidateCache() {
+    _cachedTutorials = null;
+    _tutorialsLastFetched = null;
+  }
 
   static String extractYouTubeVideoId(String url) {
     final trimmed = url.trim();
@@ -6753,16 +6902,27 @@ class TutorialService {
     return url.trim();
   }
 
-  static Future<List<PortalTutorialItem>> getTutorials() async {
+  static Future<List<PortalTutorialItem>> getTutorials({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh &&
+        _cachedTutorials != null &&
+        _tutorialsLastFetched != null &&
+        DateTime.now().difference(_tutorialsLastFetched!) < _dedupingInterval) {
+      return List<PortalTutorialItem>.from(_cachedTutorials!);
+    }
     try {
       final response = await _client
           .from('portal_tutorials')
           .select()
           .order('sort_order', ascending: true)
           .order('created_at', ascending: false);
-      return (response as List)
+      final items = (response as List)
           .map((row) => PortalTutorialItem.fromMap(row as Map<String, dynamic>))
           .toList();
+      _cachedTutorials = List<PortalTutorialItem>.from(items);
+      _tutorialsLastFetched = DateTime.now();
+      return items;
     } catch (e) {
       final errStr = e.toString().toLowerCase();
       if (errStr.contains('portal_tutorials') ||
@@ -6778,9 +6938,12 @@ class TutorialService {
       debugPrint('Direct portal_tutorials select failed, trying RPC: $e');
       try {
         final rpcResponse = await _client.rpc('get_portal_tutorials');
-        return (rpcResponse as List)
+        final items = (rpcResponse as List)
             .map((row) => PortalTutorialItem.fromMap(row as Map<String, dynamic>))
             .toList();
+        _cachedTutorials = List<PortalTutorialItem>.from(items);
+        _tutorialsLastFetched = DateTime.now();
+        return items;
       } catch (rpcErr) {
         final rpcStr = rpcErr.toString().toLowerCase();
         if (rpcStr.contains('pgrst202') ||
@@ -6793,6 +6956,9 @@ class TutorialService {
           );
         }
         debugPrint('Error fetching tutorials: $rpcErr');
+        if (_cachedTutorials != null) {
+          return List<PortalTutorialItem>.from(_cachedTutorials!);
+        }
         rethrow;
       }
     }
@@ -6806,6 +6972,7 @@ class TutorialService {
     bool isActive = true,
     String category = 'General',
   }) async {
+    invalidateCache();
     final videoId = extractYouTubeVideoId(youtubeUrl);
     final normalizedUrl = normalizeYouTubeUrl(youtubeUrl);
     final data = {
@@ -6881,6 +7048,7 @@ class TutorialService {
     bool isActive = true,
     String category = 'General',
   }) async {
+    invalidateCache();
     final videoId = extractYouTubeVideoId(youtubeUrl);
     final normalizedUrl = normalizeYouTubeUrl(youtubeUrl);
     final data = {
@@ -6924,6 +7092,7 @@ class TutorialService {
   }
 
   static Future<void> deleteTutorial(String id) async {
+    invalidateCache();
     try {
       await _client.from('portal_tutorials').delete().eq('id', id);
     } catch (e) {
@@ -7050,33 +7219,13 @@ class PortalEventActivityService {
     required double totalHours,
     bool isActive = true,
     String createdBy = '',
+    List<String> companyIds = const [],
   }) async {
     invalidateCache();
     final dateStr = eventDate.toIso8601String().split('T').first;
     final endDateStr = (endDate ?? eventDate).toIso8601String().split('T').first;
-    final data = {
-      'title': title.trim(),
-      'type': type.trim(),
-      'description': description.trim(),
-      'location': location.trim(),
-      'event_date': dateStr,
-      'end_date': endDateStr,
-      'time_from': timeFrom.trim(),
-      'time_to': timeTo.trim(),
-      'total_hours': totalHours,
-      'is_active': isActive,
-      if (createdBy.isNotEmpty) 'created_by': createdBy.trim(),
-    };
 
     try {
-      final response = await _client
-          .from('portal_events')
-          .insert(data)
-          .select()
-          .single();
-      return PortalEventActivityItem.fromMap(response);
-    } catch (e) {
-      debugPrint('Direct insert failed, attempting RPC: $e');
       final newId = await _client.rpc('admin_save_portal_event', params: {
         'p_title': title.trim(),
         'p_type': type.trim(),
@@ -7089,6 +7238,7 @@ class PortalEventActivityService {
         'p_total_hours': totalHours,
         'p_is_active': isActive,
         'p_created_by': createdBy.trim(),
+        'p_company_ids': companyIds,
       });
       return PortalEventActivityItem(
         id: newId?.toString() ?? '',
@@ -7103,8 +7253,31 @@ class PortalEventActivityService {
         totalHours: totalHours,
         isActive: isActive,
         createdBy: createdBy.trim(),
+        companyIds: companyIds,
         createdAt: DateTime.now(),
       );
+    } catch (e) {
+      debugPrint('RPC admin_save_portal_event failed, trying direct insert: $e');
+      final data = {
+        'title': title.trim(),
+        'type': type.trim(),
+        'description': description.trim(),
+        'location': location.trim(),
+        'event_date': dateStr,
+        'end_date': endDateStr,
+        'time_from': timeFrom.trim(),
+        'time_to': timeTo.trim(),
+        'total_hours': totalHours,
+        'is_active': isActive,
+        if (createdBy.isNotEmpty) 'created_by': createdBy.trim(),
+        'company_ids': companyIds,
+      };
+      final response = await _client
+          .from('portal_events')
+          .insert(data)
+          .select()
+          .single();
+      return PortalEventActivityItem.fromMap(response);
     }
   }
 
@@ -7120,28 +7293,13 @@ class PortalEventActivityService {
     required String timeTo,
     required double totalHours,
     bool isActive = true,
+    List<String> companyIds = const [],
   }) async {
     invalidateCache();
     final dateStr = eventDate.toIso8601String().split('T').first;
     final endDateStr = (endDate ?? eventDate).toIso8601String().split('T').first;
-    final data = {
-      'title': title.trim(),
-      'type': type.trim(),
-      'description': description.trim(),
-      'location': location.trim(),
-      'event_date': dateStr,
-      'end_date': endDateStr,
-      'time_from': timeFrom.trim(),
-      'time_to': timeTo.trim(),
-      'total_hours': totalHours,
-      'is_active': isActive,
-      'updated_at': DateTime.now().toIso8601String(),
-    };
 
     try {
-      await _client.from('portal_events').update(data).eq('id', id);
-    } catch (e) {
-      debugPrint('Direct update failed, attempting RPC: $e');
       await _client.rpc('admin_save_portal_event', params: {
         'p_id': id,
         'p_title': title.trim(),
@@ -7154,7 +7312,25 @@ class PortalEventActivityService {
         'p_time_to': timeTo.trim(),
         'p_total_hours': totalHours,
         'p_is_active': isActive,
+        'p_company_ids': companyIds,
       });
+    } catch (e) {
+      debugPrint('RPC admin_save_portal_event failed, trying direct update: $e');
+      final data = {
+        'title': title.trim(),
+        'type': type.trim(),
+        'description': description.trim(),
+        'location': location.trim(),
+        'event_date': dateStr,
+        'end_date': endDateStr,
+        'time_from': timeFrom.trim(),
+        'time_to': timeTo.trim(),
+        'total_hours': totalHours,
+        'is_active': isActive,
+        'company_ids': companyIds,
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+      await _client.from('portal_events').update(data).eq('id', id);
     }
   }
 

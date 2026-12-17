@@ -388,6 +388,41 @@ class _BadgesScreenState extends State<BadgesScreen> {
     );
   }
 
+  Future<void> _toggleBadgeStatus(BadgeItem badge) async {
+    final nextStatus = badge.status == 'Active' ? 'Inactive' : 'Active';
+    setState(() {
+      badge.status = nextStatus;
+    });
+    try {
+      await BadgesDatabaseService.saveBadge(badge);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextStatus == 'Active'
+                ? 'Badge "${badge.title}" activated.'
+                : 'Badge "${badge.title}" deactivated.',
+          ),
+          backgroundColor: nextStatus == 'Active'
+              ? const Color(0xFF15803D)
+              : const Color(0xFF475569),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        badge.status = nextStatus == 'Active' ? 'Inactive' : 'Active';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update badge status: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
   void _deleteBadge(BadgeItem badge) {
     showDialog(
       context: context,
@@ -902,6 +937,7 @@ class _BadgesScreenState extends State<BadgesScreen> {
           onAward: () => _openAwardBadgeModal(preselectedBadge: badge),
           onEdit: () => _openCreateBadgeModal(badge),
           onDelete: () => _deleteBadge(badge),
+          onToggleStatus: () => _toggleBadgeStatus(badge),
         );
       },
     );
@@ -2396,6 +2432,7 @@ class _BadgeCardWidget extends StatelessWidget {
     required this.onAward,
     required this.onEdit,
     required this.onDelete,
+    required this.onToggleStatus,
   });
 
   final BadgeItem badge;
@@ -2403,15 +2440,19 @@ class _BadgeCardWidget extends StatelessWidget {
   final VoidCallback onAward;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onToggleStatus;
 
   @override
   Widget build(BuildContext context) {
+    final isActive = badge.status == 'Active';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isActive ? Colors.white : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: HygColors.border),
+        border: Border.all(
+          color: isActive ? HygColors.border : const Color(0xFFCBD5E1),
+        ),
         boxShadow: const [
           BoxShadow(
             color: Color(0x06000000),
@@ -2429,16 +2470,36 @@ class _BadgeCardWidget extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: _buildBadgeIconImage(
-                    imagePath: badge.customImagePath,
-                    fallbackIcon: badge.iconData,
-                    fallbackColor: badge.iconColor,
-                    size: 88,
-                    iconSize: 64,
-                    radius: 12,
-                    fit: BoxFit.contain,
+                Positioned(
+                  top: -2,
+                  left: 2,
+                  child: IconButton(
+                    tooltip: isActive ? 'Deactivate badge' : 'Activate badge',
+                    onPressed: onToggleStatus,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    icon: Icon(
+                      isActive ? Icons.toggle_on : Icons.toggle_off,
+                      size: 24,
+                      color: isActive
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFF94A3B8),
+                    ),
+                  ),
+                ),
+                Opacity(
+                  opacity: isActive ? 1.0 : 0.55,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: _buildBadgeIconImage(
+                      imagePath: badge.customImagePath,
+                      fallbackIcon: badge.iconData,
+                      fallbackColor: badge.iconColor,
+                      size: 88,
+                      iconSize: 64,
+                      radius: 12,
+                      fit: BoxFit.contain,
+                    ),
                   ),
                 ),
 
@@ -2453,6 +2514,7 @@ class _BadgeCardWidget extends StatelessWidget {
                     onSelected: (val) {
                       if (val == 'award') onAward();
                       if (val == 'edit') onEdit();
+                      if (val == 'toggle') onToggleStatus();
                       if (val == 'delete') onDelete();
                     },
                     itemBuilder: (ctx) => [
@@ -2473,6 +2535,23 @@ class _BadgeCardWidget extends StatelessWidget {
                             Icon(Icons.edit_outlined, size: 16, color: Color(0xFF2563EB)),
                             SizedBox(width: 8),
                             Text('Edit Badge', style: TextStyle(fontSize: 13)),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'toggle',
+                        child: Row(
+                          children: [
+                            Icon(
+                              isActive ? Icons.toggle_off_outlined : Icons.toggle_on_outlined,
+                              size: 16,
+                              color: isActive ? const Color(0xFF64748B) : const Color(0xFF15803D),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              isActive ? 'Deactivate' : 'Activate',
+                              style: const TextStyle(fontSize: 13),
+                            ),
                           ],
                         ),
                       ),

@@ -330,12 +330,14 @@ class EmployeeRow extends StatelessWidget {
     required this.employee,
     required this.onEdit,
     required this.onDelete,
+    this.readOnly = false,
     super.key,
   });
 
   final EmployeePreview employee;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -401,28 +403,42 @@ class EmployeeRow extends StatelessWidget {
           Expanded(child: StatusPill(status: employee.status)),
           SizedBox(
             width: 80,
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Edit employee',
-                  onPressed: onEdit,
-                  icon: const Icon(
-                    Icons.edit,
-                    color: Color(0xFF2563EB),
-                    size: 18,
+            child: readOnly
+                ? Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'View employee details',
+                        onPressed: onEdit,
+                        icon: const Icon(
+                          Icons.visibility_outlined,
+                          color: Color(0xFF2563EB),
+                          size: 18,
+                        ),
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Edit employee',
+                        onPressed: onEdit,
+                        icon: const Icon(
+                          Icons.edit,
+                          color: Color(0xFF2563EB),
+                          size: 18,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete employee',
+                        onPressed: onDelete,
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: Color(0xFFDC2626),
+                          size: 18,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Delete employee',
-                  onPressed: onDelete,
-                  icon: const Icon(
-                    Icons.delete_outline,
-                    color: Color(0xFFDC2626),
-                    size: 18,
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),

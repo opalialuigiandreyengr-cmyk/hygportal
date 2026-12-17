@@ -213,6 +213,67 @@ String? _formatDateString(String? dateStr, {bool includeTime = false}) {
   }
 }
 
+const List<String> _kShortMonths = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+DateTime? _parseRequestDate(String? dateStr) {
+  if (dateStr == null || dateStr.trim().isEmpty || dateStr.trim() == '—') {
+    return null;
+  }
+  final trimmed = dateStr.trim();
+  if (trimmed.contains('/')) {
+    final parts = trimmed.split('/');
+    if (parts.length == 3 && parts[2].length == 4) {
+      final m = int.tryParse(parts[0]);
+      final d = int.tryParse(parts[1]);
+      final y = int.tryParse(parts[2]);
+      if (m != null && d != null && y != null) {
+        return DateTime(y, m, d);
+      }
+    }
+  }
+  final datePart = trimmed.split('T').first.split(' ').first;
+  return DateTime.tryParse(datePart) ?? DateTime.tryParse(trimmed)?.toLocal();
+}
+
+/// Formats a single date string as e.g. "Dec 11, 2026".
+String _formatReadableDate(String? dateStr) {
+  final dt = _parseRequestDate(dateStr);
+  if (dt == null) {
+    final trimmed = dateStr?.trim() ?? '';
+    return trimmed.isEmpty ? '—' : trimmed;
+  }
+  return '${_kShortMonths[dt.month - 1]} ${dt.day}, ${dt.year}';
+}
+
+/// Formats a date range as e.g. "Dec 11-13, 2026" or "Dec 11, 2026".
+String _formatReadableDateRange(String? fromStr, String? toStr) {
+  final fromDt = _parseRequestDate(fromStr);
+  final toDt = _parseRequestDate(toStr);
+
+  if (fromDt == null && toDt == null) {
+    final f = fromStr?.trim() ?? '';
+    return f.isEmpty ? '—' : f;
+  }
+  if (fromDt != null && toDt == null) return _formatReadableDate(fromStr);
+  if (fromDt == null && toDt != null) return _formatReadableDate(toStr);
+
+  final a = fromDt!;
+  final b = toDt!;
+  if (a.year == b.year && a.month == b.month && a.day == b.day) {
+    return '${_kShortMonths[a.month - 1]} ${a.day}, ${a.year}';
+  }
+  if (a.year == b.year && a.month == b.month) {
+    return '${_kShortMonths[a.month - 1]} ${a.day}-${b.day}, ${a.year}';
+  }
+  if (a.year == b.year) {
+    return '${_kShortMonths[a.month - 1]} ${a.day} - ${_kShortMonths[b.month - 1]} ${b.day}, ${a.year}';
+  }
+  return '${_kShortMonths[a.month - 1]} ${a.day}, ${a.year} - ${_kShortMonths[b.month - 1]} ${b.day}, ${b.year}';
+}
+
 List<String> _getEsarfDates(AdminRequestItem item) {
   final List<String> dates = [];
 
@@ -220,25 +281,15 @@ List<String> _getEsarfDates(AdminRequestItem item) {
     for (final e in item.entries) {
       final df = e.dateFrom?.trim();
       final dt = e.dateTo?.trim();
-      final formattedFrom = _formatDateString(df);
-      final formattedTo = _formatDateString(dt);
 
       String dStr = '';
-      if (formattedFrom != null &&
-          formattedFrom.isNotEmpty &&
-          formattedTo != null &&
-          formattedTo.isNotEmpty &&
-          formattedFrom != formattedTo) {
-        dStr = '$formattedFrom - $formattedTo';
-      } else if (formattedFrom != null && formattedFrom.isNotEmpty) {
-        dStr = formattedFrom;
-      } else if (formattedTo != null && formattedTo.isNotEmpty) {
-        dStr = formattedTo;
+      if ((df != null && df.isNotEmpty) || (dt != null && dt.isNotEmpty)) {
+        dStr = _formatReadableDateRange(df, dt);
       } else if (e.datesText.trim().isNotEmpty) {
-        dStr = _formatDateString(e.datesText.trim()) ?? e.datesText.trim();
+        dStr = _formatReadableDate(e.datesText.trim());
       }
 
-      if (dStr.isNotEmpty && !dates.contains(dStr)) {
+      if (dStr.isNotEmpty && dStr != '—' && !dates.contains(dStr)) {
         dates.add(dStr);
       }
     }
@@ -247,19 +298,11 @@ List<String> _getEsarfDates(AdminRequestItem item) {
   if (dates.isEmpty) {
     final df = item.dateFrom?.trim();
     final dt = item.dateTo?.trim();
-    final formattedFrom = _formatDateString(df);
-    final formattedTo = _formatDateString(dt);
-
-    if (formattedFrom != null &&
-        formattedFrom.isNotEmpty &&
-        formattedTo != null &&
-        formattedTo.isNotEmpty &&
-        formattedFrom != formattedTo) {
-      dates.add('$formattedFrom - $formattedTo');
-    } else if (formattedFrom != null && formattedFrom.isNotEmpty) {
-      dates.add(formattedFrom);
-    } else if (formattedTo != null && formattedTo.isNotEmpty) {
-      dates.add(formattedTo);
+    if ((df != null && df.isNotEmpty) || (dt != null && dt.isNotEmpty)) {
+      final dStr = _formatReadableDateRange(df, dt);
+      if (dStr != '—') {
+        dates.add(dStr);
+      }
     }
   }
 
@@ -459,6 +502,7 @@ class RequestsHeader extends StatelessWidget {
     this.requests = const [],
     this.stores,
     this.onOpenValidatedRequests,
+    this.canEditApprovalAndProof = true,
     super.key,
   });
 
@@ -466,6 +510,7 @@ class RequestsHeader extends StatelessWidget {
   final List<AdminRequestItem> requests;
   final List<StorePreview>? stores;
   final VoidCallback? onOpenValidatedRequests;
+  final bool canEditApprovalAndProof;
 
   void _handleOpenValidated(BuildContext context) {
     if (onOpenValidatedRequests != null) {
@@ -479,6 +524,7 @@ class RequestsHeader extends StatelessWidget {
           allRequests: requests,
           stores: stores,
           onRefreshParent: onRefresh ?? () {},
+          canEditApprovalAndProof: canEditApprovalAndProof,
         ),
       ),
     ).then((_) {
@@ -600,6 +646,9 @@ class RequestsPanel extends StatefulWidget {
     this.stores,
     this.onDeleteRequest,
     this.showDeleteAction = true,
+    this.showReassignAction = true,
+    this.showExcelExport = true,
+    this.canEditApprovalAndProof = true,
     this.initialTabIndex = 0,
     super.key,
   });
@@ -611,6 +660,9 @@ class RequestsPanel extends StatefulWidget {
   final VoidCallback onRefresh;
   final Future<String> Function(String requestId, bool isPerk)? onDeleteRequest;
   final bool showDeleteAction;
+  final bool showReassignAction;
+  final bool showExcelExport;
+  final bool canEditApprovalAndProof;
   final int initialTabIndex;
 
   @override
@@ -2521,7 +2573,9 @@ class _RequestsPanelState extends State<RequestsPanel>
                   ),
                 ],
                 const Spacer(),
-                if (_tabController.index < _tabs.length && _tabs[_tabController.index] != 'Perks') ...[
+                if (widget.showReassignAction &&
+                    _tabController.index < _tabs.length &&
+                    _tabs[_tabController.index] != 'Perks') ...[
                   SizedBox(
                     height: 34,
                     child: ElevatedButton.icon(
@@ -2553,26 +2607,27 @@ class _RequestsPanelState extends State<RequestsPanel>
                   ),
                   const SizedBox(width: 8),
                 ],
-                SizedBox(
-                  height: 34,
-                  child: ElevatedButton.icon(
-                    onPressed: _downloadExcel,
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Download Excel'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF166534),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      textStyle: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                if (widget.showExcelExport)
+                  SizedBox(
+                    height: 34,
+                    child: ElevatedButton.icon(
+                      onPressed: _downloadExcel,
+                      icon: const Icon(Icons.download, size: 16),
+                      label: const Text('Download Excel'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF166534),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
@@ -2607,6 +2662,8 @@ class _RequestsPanelState extends State<RequestsPanel>
                 _ => AdminRequestCategory.perk,
               },
               showDelete: widget.showDeleteAction,
+              showReassign: widget.showReassignAction,
+              canEditApprovalAndProof: widget.canEditApprovalAndProof,
               onDelete: _confirmDelete,
               onReassign: (item, stepId) => _openReassignApproverDialog(item, stepId: stepId),
               onValidate: _validateRequest,
@@ -2773,6 +2830,8 @@ class _RequestsTable extends StatefulWidget {
     required this.onDelete,
     required this.showDelete,
     required this.onReassign,
+    this.showReassign = true,
+    this.canEditApprovalAndProof = true,
     this.onValidate,
     this.isValidatedScreen = false,
   });
@@ -2782,6 +2841,8 @@ class _RequestsTable extends StatefulWidget {
   final void Function(AdminRequestItem) onDelete;
   final bool showDelete;
   final void Function(AdminRequestItem item, String? stepId) onReassign;
+  final bool showReassign;
+  final bool canEditApprovalAndProof;
   final void Function(AdminRequestItem)? onValidate;
   final bool isValidatedScreen;
 
@@ -3188,6 +3249,8 @@ class _RequestsTableState extends State<_RequestsTable> {
                             rowWidth: rowWidth,
                             category: widget.category,
                             showDelete: widget.showDelete,
+                            showReassign: widget.showReassign,
+                            canEditApprovalAndProof: widget.canEditApprovalAndProof,
                             onDelete: widget.onDelete,
                             onReassign: widget.onReassign,
                             onValidate: widget.onValidate,
@@ -3234,6 +3297,8 @@ class _RequestCardRow extends StatefulWidget {
     required this.showDelete,
     required this.onDelete,
     required this.onReassign,
+    this.showReassign = true,
+    this.canEditApprovalAndProof = true,
     this.onValidate,
     this.isValidatedScreen = false,
     super.key,
@@ -3246,6 +3311,8 @@ class _RequestCardRow extends StatefulWidget {
   final bool showDelete;
   final void Function(AdminRequestItem) onDelete;
   final void Function(AdminRequestItem item, String? stepId) onReassign;
+  final bool showReassign;
+  final bool canEditApprovalAndProof;
   final void Function(AdminRequestItem)? onValidate;
   final bool isValidatedScreen;
 
@@ -3375,7 +3442,9 @@ class _RequestCardRowState extends State<_RequestCardRow> {
       final lines = <String>[];
       for (int i = 0; i < item.entries.length; i++) {
         final e = item.entries[i];
-        final d = _formatDateString(e.dateFrom?.trim()) ?? e.dateFrom?.trim() ?? firstDate;
+        final d = (e.dateFrom?.trim().isNotEmpty == true || e.dateTo?.trim().isNotEmpty == true)
+            ? _formatReadableDateRange(e.dateFrom, e.dateTo)
+            : firstDate;
         final t = (e.timeFrom != null && e.timeFrom!.isNotEmpty && e.timeTo != null && e.timeTo!.isNotEmpty)
             ? '${_format12HourTime(e.timeFrom)} - ${_format12HourTime(e.timeTo)}'
             : (e.timeFrom != null && e.timeFrom!.isNotEmpty ? _format12HourTime(e.timeFrom) : '');
@@ -3872,7 +3941,7 @@ class _RequestCardRowState extends State<_RequestCardRow> {
           item.status.toLowerCase() == 'needs_admin_review' ||
           item.approverNames.toLowerCase().contains('unknown'));
 
-      if (isUnknownOrFallback) {
+      if (isUnknownOrFallback && widget.showReassign) {
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -3979,7 +4048,7 @@ class _RequestCardRowState extends State<_RequestCardRow> {
                     maxLines: 1,
                   ),
                 ),
-                if (isEditableStatus) ...[
+                if (isEditableStatus && widget.showReassign) ...[
                   const SizedBox(width: 6),
                   InkWell(
                     onTap: () => widget.onReassign(item, entry.stepId),
@@ -4108,11 +4177,11 @@ class _RequestCardRowState extends State<_RequestCardRow> {
             style: HygTypography.tableBody,
           ),
           Text(
-            item.startDate ?? '—',
+            _formatReadableDate(item.startDate),
             style: HygTypography.tableBody,
           ),
           Text(
-            item.endDate ?? '—',
+            _formatReadableDate(item.endDate),
             style: HygTypography.tableBody,
           ),
           Text(
@@ -4128,9 +4197,9 @@ class _RequestCardRowState extends State<_RequestCardRow> {
         ];
 
       case AdminRequestCategory.travelOrder:
-        final depDate = item.dateFrom ?? item.startDate ?? '—';
+        final depDate = _formatReadableDate(item.dateFrom ?? item.startDate);
         final depTime = item.timeFrom != null && item.timeFrom!.isNotEmpty ? ' (${item.timeFrom})' : '';
-        final retDate = item.dateTo ?? item.endDate ?? '—';
+        final retDate = _formatReadableDate(item.dateTo ?? item.endDate);
         final retTime = item.timeTo != null && item.timeTo!.isNotEmpty ? ' (${item.timeTo})' : '';
         final purpose = item.reason != null && item.reason!.isNotEmpty ? item.reason! : 'Official Travel Order';
 
@@ -4195,7 +4264,7 @@ class _RequestCardRowState extends State<_RequestCardRow> {
             style: HygTypography.tableBody,
           ),
           Text(
-            item.dateFrom ?? '—',
+            _formatReadableDate(item.dateFrom),
             style: HygTypography.tableBody,
           ),
           _buildApproverCell(item),
@@ -4230,7 +4299,11 @@ class _RequestCardRowState extends State<_RequestCardRow> {
           borderRadius: BorderRadius.circular(12),
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => _showDetailModal(context, item),
+            onTap: () => _showDetailModal(
+        context,
+        item,
+        canEditApprovalAndProof: widget.canEditApprovalAndProof,
+      ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: ClipRect(
@@ -5153,7 +5226,13 @@ class _ValidateEsarfDialogContentState
                                     ],
                                     const Spacer(),
                                     Text(
-                                      entry.datesText,
+                                      (entry.dateFrom?.trim().isNotEmpty == true ||
+                                              entry.dateTo?.trim().isNotEmpty == true)
+                                          ? _formatReadableDateRange(
+                                              entry.dateFrom,
+                                              entry.dateTo,
+                                            )
+                                          : _formatReadableDate(entry.datesText),
                                       style: const TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
@@ -5558,10 +5637,17 @@ class _ValidatePerkDialogContentState
   }
 }
 
-void _showDetailModal(BuildContext context, AdminRequestItem item) {
+void _showDetailModal(
+  BuildContext context,
+  AdminRequestItem item, {
+  bool canEditApprovalAndProof = true,
+}) {
   showDialog(
     context: context,
-    builder: (context) => _RequestDetailModal(item: item),
+    builder: (context) => _RequestDetailModal(
+      item: item,
+      canEditApprovalAndProof: canEditApprovalAndProof,
+    ),
   );
 }
 
@@ -5722,8 +5808,13 @@ class _DetailGridItem {
 }
 
 class _RequestDetailModal extends StatefulWidget {
-  const _RequestDetailModal({super.key, required this.item});
+  const _RequestDetailModal({
+    super.key,
+    required this.item,
+    this.canEditApprovalAndProof = true,
+  });
   final AdminRequestItem item;
+  final bool canEditApprovalAndProof;
 
   @override
   State<_RequestDetailModal> createState() => _RequestDetailModalState();
@@ -5904,16 +5995,7 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
   }
 
   String _formatDateMDY(String? dateStr) {
-    if (dateStr == null || dateStr.trim().isEmpty) return '—';
-    final clean = dateStr.trim().split('T').first.split(' ').first;
-    final parts = clean.split('-');
-    if (parts.length == 3) {
-      final y = parts[0];
-      final m = parts[1].padLeft(2, '0');
-      final d = parts[2].padLeft(2, '0');
-      return '$m/$d/$y';
-    }
-    return clean;
+    return _formatReadableDate(dateStr);
   }
 
   String _formatCurrency(double amount) {
@@ -6460,6 +6542,10 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
 
   Widget _buildTravelApprovalTimelineCard(BuildContext context, AdminRequestItem item) {
     final hasTimeline = item.approvalSummary.isNotEmpty || item.isAutoApprovedBirthdayGrant;
+    final cleanStore = _cleanTimelineStoreName(
+      item.storeName,
+      departmentName: item.departmentName,
+    );
 
     return Container(
       width: double.infinity,
@@ -6473,10 +6559,10 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            children: const [
-              Icon(Icons.account_tree_outlined, size: 16, color: Color(0xFF64748B)),
-              SizedBox(width: 8),
-              Text(
+            children: [
+              const Icon(Icons.account_tree_outlined, size: 16, color: Color(0xFF64748B)),
+              const SizedBox(width: 8),
+              const Text(
                 'Approval Timeline',
                 style: TextStyle(
                   fontSize: 13,
@@ -6484,6 +6570,15 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                   color: HygColors.ink,
                 ),
               ),
+              if (cleanStore != null) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildTimelineStoreBadge(cleanStore),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 10),
@@ -6602,7 +6697,8 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                       ],
                     ),
                   ),
-                  if (item.category == AdminRequestCategory.esarf) ...[
+                  if (widget.canEditApprovalAndProof &&
+                      item.category == AdminRequestCategory.esarf) ...[
                     OutlinedButton.icon(
                       onPressed: () => _showAttachPhotoProofDialog(
                         context,
@@ -6733,6 +6829,8 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                         _buildApprovalTimelineCard(
                           context,
                           _buildGlobalApprovalTimeline(context, item),
+                          storeName: item.storeName,
+                          departmentName: item.departmentName,
                         ),
                       ],
                     ],
@@ -6903,6 +7001,8 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                     _buildApprovalTimelineCard(
                       context,
                       _buildApprovalTimelineForEntry(context, item, list[i]),
+                      storeName: item.storeName,
+                      departmentName: item.departmentName,
                     ),
                   ],
                 ],
@@ -6976,6 +7076,8 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
           _buildApprovalTimelineCard(
             context,
             _buildApprovalTimelineForEntry(context, item, entry),
+            storeName: item.storeName,
+            departmentName: item.departmentName,
           ),
         ],
       ],
@@ -7132,7 +7234,15 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
       _DetailGridItem('Payroll Class', (payrollClassVal != null && payrollClassVal.isNotEmpty) ? payrollClassVal : '—'),
       _DetailGridItem('Schedule', entry.timeScheduleText.isNotEmpty ? entry.timeScheduleText : (item.timeSchedule ?? '—')),
       _DetailGridItem('Day Off', entry.dayOffText.isNotEmpty ? entry.dayOffText : (item.dayOff ?? '—')),
-      _DetailGridItem('Date', entry.datesText.isNotEmpty ? entry.datesText : (item.dateFrom ?? '—')),
+      _DetailGridItem(
+        'Date',
+        (entry.dateFrom?.trim().isNotEmpty == true ||
+                entry.dateTo?.trim().isNotEmpty == true)
+            ? _formatReadableDateRange(entry.dateFrom, entry.dateTo)
+            : (entry.datesText.isNotEmpty
+                ? _formatReadableDate(entry.datesText)
+                : _formatReadableDateRange(item.dateFrom, item.dateTo)),
+      ),
       _DetailGridItem('Time', displayTime != '—' ? displayTime : (_formatTimeRange(item.timeFrom, item.timeTo).isNotEmpty ? _formatTimeRange(item.timeFrom, item.timeTo) : '—')),
       _DetailGridItem(
         'Total Hours',
@@ -7247,7 +7357,9 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                 employeeId: item.employeeId,
                 storeName: item.storeName,
                 department: item.departmentName,
-                onRemove: onRemove != null
+                onRemove: !widget.canEditApprovalAndProof
+                    ? null
+                    : onRemove != null
                     ? () => onRemove(allProofs[pIdx])
                     : (allProofs[pIdx].proofSource?.toLowerCase().trim() == 'admin_attached'
                         ? () => _removeAdminAttachedProof(context, item, allProofs[pIdx])
@@ -7260,7 +7372,62 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
     );
   }
 
-  Widget _buildApprovalTimelineCard(BuildContext context, Widget timelineContent) {
+  String? _cleanTimelineStoreName(String? raw, {String? departmentName}) {
+    final dept = (departmentName ?? '').trim().toLowerCase();
+    if (!dept.contains('operations')) {
+      return null;
+    }
+    final s = (raw ?? '').trim();
+    if (s.isEmpty || s == '-' || s == '—' || s.toLowerCase() == 'n/a') {
+      return null;
+    }
+    return s;
+  }
+
+  Widget _buildTimelineStoreBadge(String storeName) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.storefront_outlined,
+            size: 12,
+            color: Color(0xFF92400E),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              storeName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF92400E),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildApprovalTimelineCard(
+    BuildContext context,
+    Widget timelineContent, {
+    String? storeName,
+    String? departmentName,
+  }) {
+    final cleanStore = _cleanTimelineStoreName(
+      storeName,
+      departmentName: departmentName,
+    );
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -7273,10 +7440,10 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            children: const [
-              Icon(Icons.account_tree_outlined, size: 14, color: Color(0xFF64748B)),
-              SizedBox(width: 6),
-              Text(
+            children: [
+              const Icon(Icons.account_tree_outlined, size: 14, color: Color(0xFF64748B)),
+              const SizedBox(width: 6),
+              const Text(
                 'Approval Workflow Timeline',
                 style: TextStyle(
                   fontSize: 11,
@@ -7284,6 +7451,15 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                   color: Color(0xFF64748B),
                 ),
               ),
+              if (cleanStore != null) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildTimelineStoreBadge(cleanStore),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 8),
@@ -7799,8 +7975,8 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                   ('Paid / Unpaid', (item.paidDays != null && item.unpaidDays != null)
                       ? '${_formatDaysNum(item.paidDays)} / ${_formatDaysNum(item.unpaidDays)}'
                       : '—'),
-                  ('Start Date', item.startDate ?? '—'),
-                  ('End Date', item.endDate ?? '—'),
+                  ('Start Date', _formatReadableDate(item.startDate)),
+                  ('End Date', _formatReadableDate(item.endDate)),
                   ('Total Days', item.totalDays != null ? _formatDaysNum(item.totalDays) : '—'),
                   ('Available Credits', item.leaveCredits != null ? _formatDaysNum(item.leaveCredits) : '—'),
                 ]
@@ -7814,7 +7990,7 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                   ('Quantity', '${item.perkQuantity ?? 0}'),
                   ('Amount', item.perkAmount != null ? '₱${item.perkAmount!.toStringAsFixed(2)}' : '—'),
                   ('Final Amount', item.perkFinalAmount != null ? '₱${item.perkFinalAmount!.toStringAsFixed(2)}' : '—'),
-                  ('Transaction Date', item.dateFrom ?? '—'),
+                  ('Transaction Date', _formatReadableDate(item.dateFrom)),
                 ]),
           if (adjReason != null && adjReason.trim().isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -8053,13 +8229,14 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                   style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
                 ),
               ),
-              IconButton(
-                tooltip: 'Edit approval status',
-                icon: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF64748B)),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                onPressed: () => _editApprovalStepStatus(context, item, raw),
-              ),
+              if (widget.canEditApprovalAndProof)
+                IconButton(
+                  tooltip: 'Edit approval status',
+                  icon: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF64748B)),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: () => _editApprovalStepStatus(context, item, raw),
+                ),
             ],
           ),
         );
@@ -8183,13 +8360,14 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                 decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(4)),
                 child: Text(rawStatus.toUpperCase(), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color)),
               ),
-              IconButton(
-                tooltip: 'Edit approval status',
-                icon: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF64748B)),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                onPressed: () => _editApprovalStepStatus(context, item, raw),
-              ),
+              if (widget.canEditApprovalAndProof)
+                IconButton(
+                  tooltip: 'Edit approval status',
+                  icon: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF64748B)),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: () => _editApprovalStepStatus(context, item, raw),
+                ),
             ],
           ),
         );
@@ -8292,12 +8470,14 @@ class _ValidatedRequestsScreen extends StatefulWidget {
     required this.allRequests,
     required this.onRefreshParent,
     this.stores,
+    this.canEditApprovalAndProof = true,
   });
 
   final AdminRequestCategory initialCategory;
   final List<AdminRequestItem> allRequests;
   final VoidCallback onRefreshParent;
   final List<StorePreview>? stores;
+  final bool canEditApprovalAndProof;
 
   @override
   State<_ValidatedRequestsScreen> createState() => _ValidatedRequestsScreenState();
@@ -9256,6 +9436,8 @@ class _ValidatedRequestsScreenState extends State<_ValidatedRequestsScreen>
                           _ => AdminRequestCategory.perk,
                         },
                         showDelete: false,
+                        showReassign: false,
+                        canEditApprovalAndProof: widget.canEditApprovalAndProof,
                         onDelete: (_) {},
                         onReassign: (_, __) {},
                         onValidate: _validateRequest,

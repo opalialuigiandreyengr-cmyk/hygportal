@@ -119,6 +119,24 @@ class EmployeePreview {
   }
 }
 
+class EmployeeRoleAssignment {
+  const EmployeeRoleAssignment({
+    required this.companyName,
+    required this.departmentName,
+    required this.positionName,
+  });
+
+  final String companyName;
+  final String departmentName;
+  final String positionName;
+
+  Map<String, dynamic> toJson() => {
+    'company_name': companyName,
+    'department_name': departmentName,
+    'position_name': positionName,
+  };
+}
+
 class EmployeeProfilePayload {
   const EmployeeProfilePayload({
     required this.firstName,
@@ -134,6 +152,7 @@ class EmployeeProfilePayload {
     required this.department,
     required this.store,
     this.additionalStores = const [],
+    this.additionalRoleAssignments = const [],
     required this.position,
     required this.dateHired,
     required this.employeeType,
@@ -194,6 +213,7 @@ class EmployeeProfilePayload {
   final String? department;
   final String? store;
   final List<String> additionalStores;
+  final List<EmployeeRoleAssignment> additionalRoleAssignments;
   final String? position;
   final String? dateHired;
   final String employeeType;
@@ -275,6 +295,7 @@ class EmployeeProfileDetails {
     this.departmentName,
     this.storeName,
     this.additionalStores = const [],
+    this.additionalRoleAssignments = const [],
     this.positionName,
     this.tin,
     this.sss,
@@ -336,6 +357,7 @@ class EmployeeProfileDetails {
   final String? departmentName;
   final String? storeName;
   final List<String> additionalStores;
+  final List<EmployeeRoleAssignment> additionalRoleAssignments;
   final String? positionName;
   final String? tin;
   final String? sss;
@@ -2432,6 +2454,7 @@ class PortalEventActivityItem {
     required this.totalHours,
     required this.isActive,
     this.createdBy = '',
+    this.companyIds = const [],
     this.createdAt,
     this.updatedAt,
   });
@@ -2448,6 +2471,7 @@ class PortalEventActivityItem {
   final double totalHours;
   final bool isActive;
   final String createdBy;
+  final List<String> companyIds;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -2490,6 +2514,11 @@ class PortalEventActivityItem {
           map['is_active'] == 1 ||
           map['is_active'] == null,
       createdBy: map['created_by']?.toString() ?? '',
+      companyIds: (map['company_ids'] as List?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
       createdAt: parseNullableDate(map['created_at']),
       updatedAt: parseNullableDate(map['updated_at']),
     );
@@ -2512,6 +2541,7 @@ class PortalEventActivityItem {
       'total_hours': totalHours,
       'is_active': isActive,
       if (createdBy.isNotEmpty) 'created_by': createdBy,
+      'company_ids': companyIds,
     };
   }
 

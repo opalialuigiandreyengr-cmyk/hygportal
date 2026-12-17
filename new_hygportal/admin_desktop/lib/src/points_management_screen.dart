@@ -193,6 +193,10 @@ class PointsManagementPanel extends StatefulWidget {
     super.key,
   });
 
+  static void invalidateCache() {
+    _PointsManagementPanelState.invalidateCache();
+  }
+
   final ValueChanged<PointsMemberRecord>? onAdjustPoints;
   final List<EmployeePreview>? employees;
 
@@ -215,6 +219,17 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
   List<PointsMemberRecord> _records = [];
   List<Map<String, dynamic>> _transactionsLog = [];
 
+  static List<PointsMemberRecord>? _cachedRecords;
+  static List<Map<String, dynamic>>? _cachedTransactionsLog;
+  static DateTime? _lastFetched;
+  static const Duration _dedupingInterval = Duration(minutes: 5);
+
+  static void invalidateCache() {
+    _cachedRecords = null;
+    _cachedTransactionsLog = null;
+    _lastFetched = null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -223,7 +238,7 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
   }
 
   Future<void> refresh() async {
-    await _loadPointsDataFromDb();
+    await _loadPointsDataFromDb(forceRefresh: true);
   }
 
   void _onSearchChanged() {
@@ -235,7 +250,24 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
     }
   }
 
-  Future<void> _loadPointsDataFromDb() async {
+  Future<void> _loadPointsDataFromDb({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedRecords != null &&
+        _cachedTransactionsLog != null &&
+        _lastFetched != null &&
+        DateTime.now().difference(_lastFetched!) < _dedupingInterval) {
+      if (mounted) {
+        setState(() {
+          _records = List<PointsMemberRecord>.from(_cachedRecords!);
+          _transactionsLog = _cachedTransactionsLog!
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          _isLoading = false;
+        });
+      }
+      return;
+    }
+
     setState(() {
       _isLoading = true;
     });
@@ -531,6 +563,12 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
       });
     }
 
+    _cachedRecords = List<PointsMemberRecord>.from(loadedRecords);
+    _cachedTransactionsLog = formattedTxLog
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    _lastFetched = DateTime.now();
+
     if (mounted) {
       setState(() {
         _records = loadedRecords;
@@ -541,6 +579,7 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
   }
 
   Future<void> _adjustPoints(PointsMemberRecord rec, int addedPoints, String reason) async {
+    invalidateCache();
     final newBalance = (rec.pointsBalance + addedPoints).clamp(0, 9999999);
     final client = Supabase.instance.client;
     String insertedTxDbId = '';
@@ -723,6 +762,7 @@ class _PointsManagementPanelState extends State<PointsManagementPanel> {
     if (confirm != true) return;
 
     final client = Supabase.instance.client;
+    invalidateCache();
     final reasonNote = tx['reason']?.toString() ?? tx['note']?.toString() ?? '';
     bool deleteSuccess = false;
 

@@ -67,9 +67,7 @@ class AddStoreDialog extends StatefulWidget {
 class _AddStoreDialogState extends State<AddStoreDialog> {
   final _nameController = TextEditingController();
   var _company = 'Select';
-  var _cluster = 'Unassigned';
   var _companies = <String>[];
-  var _clusters = <ClusterPreview>[];
   var _isSaving = false;
   String? _error;
 
@@ -80,7 +78,6 @@ class _AddStoreDialogState extends State<AddStoreDialog> {
     if (store != null) {
       _nameController.text = store.name;
       _company = store.companyName;
-      _cluster = store.clusterName.isEmpty ? 'Unassigned' : store.clusterName;
     }
     _loadFormOptions();
   }
@@ -88,7 +85,6 @@ class _AddStoreDialogState extends State<AddStoreDialog> {
   Future<void> _loadFormOptions() async {
     try {
       final companies = await CompanyDirectoryService.loadCompanies();
-      final clusters = await ClusterDirectoryService.loadClusters();
       if (!mounted) return;
       setState(() {
         _companies =
@@ -97,31 +93,13 @@ class _AddStoreDialogState extends State<AddStoreDialog> {
                 .map((company) => company.name)
                 .toList()
               ..sort();
-        _clusters = clusters;
         if (widget.store == null && _companies.length == 1 && (_company == 'Select' || _company.isEmpty)) {
           _company = _companies.first;
         }
-        _normalizeClusterSelection();
       });
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString().replaceFirst('Exception: ', ''));
-    }
-  }
-
-  List<String> get _clusterOptions {
-    final companyClusters =
-        _clusters
-            .where((cluster) => cluster.companyName == _company)
-            .map((cluster) => cluster.name)
-            .toList()
-          ..sort();
-    return ['Unassigned', ...companyClusters];
-  }
-
-  void _normalizeClusterSelection() {
-    if (!_clusterOptions.contains(_cluster)) {
-      _cluster = 'Unassigned';
     }
   }
 
@@ -146,14 +124,15 @@ class _AddStoreDialogState extends State<AddStoreDialog> {
         await StoreDirectoryService.createStore(
           name: name,
           companyName: _company,
-          clusterName: _cluster,
+          clusterName: 'Unassigned',
         );
       } else {
+        final existingCluster = widget.store!.clusterName.trim();
         await StoreDirectoryService.updateStore(
           id: widget.store!.id,
           name: name,
           companyName: _company,
-          clusterName: _cluster,
+          clusterName: existingCluster.isEmpty ? 'Unassigned' : existingCluster,
         );
       }
       if (mounted) Navigator.of(context).pop(true);
@@ -189,15 +168,7 @@ class _AddStoreDialogState extends State<AddStoreDialog> {
               options: ['Select', ..._companies],
               onChanged: (value) => setState(() {
                 _company = value;
-                _normalizeClusterSelection();
               }),
-            ),
-            const SizedBox(height: 14),
-            ModalSelectField(
-              label: 'Cluster',
-              value: _cluster,
-              options: _clusterOptions,
-              onChanged: (value) => setState(() => _cluster = value),
             ),
             if (_error != null) ...[
               const SizedBox(height: 14),

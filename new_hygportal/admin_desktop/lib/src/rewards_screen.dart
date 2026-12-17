@@ -245,6 +245,7 @@ class RewardItem {
     required this.pointsValue,
     this.status = 'Active',
     this.imageUrl,
+    this.companyIds = const [],
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -254,6 +255,7 @@ class RewardItem {
   int pointsValue;
   String status;
   String? imageUrl;
+  List<String> companyIds;
   final DateTime createdAt;
 }
 
@@ -308,14 +310,193 @@ Widget _buildRewardThumbnail(String? imageUrl, {double size = 32, double radius 
   );
 }
 
+class RewardCompanyTab {
+  const RewardCompanyTab({
+    required this.key,
+    required this.label,
+    required this.companyIds,
+    this.isGoldilocks = false,
+  });
+
+  final String key;
+  final String label;
+  final List<String> companyIds;
+  final bool isGoldilocks;
+}
+
+bool isGoldilocksCompanyName(String name) {
+  final lower = name.toLowerCase();
+  return lower.contains('goldilocks') ||
+      lower.contains('hyg') ||
+      lower.contains('chawnah') ||
+      lower.contains('cake haven') ||
+      lower.contains('fresh berry') ||
+      lower.contains('cakes and occasions');
+}
+
+List<RewardCompanyTab> buildSuperAdminRewardTabs(List<CompanyPreview> companies) {
+  final goldilocksIds = companies
+      .where((c) => isGoldilocksCompanyName(c.name))
+      .map((c) => c.id)
+      .toList(growable: false);
+  final otherCompanies = companies
+      .where((c) => !isGoldilocksCompanyName(c.name))
+      .toList()
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  return [
+    const RewardCompanyTab(
+      key: 'all',
+      label: 'All Companies',
+      companyIds: [],
+      isGoldilocks: true,
+    ),
+    if (goldilocksIds.isNotEmpty)
+      RewardCompanyTab(
+        key: 'goldilocks',
+        label: 'Goldilocks',
+        companyIds: goldilocksIds,
+        isGoldilocks: true,
+      ),
+    ...otherCompanies.map(
+      (c) => RewardCompanyTab(
+        key: c.id,
+        label: c.name,
+        companyIds: [c.id],
+        isGoldilocks: false,
+      ),
+    ),
+  ];
+}
+
+class RewardsCompanyTabs extends StatelessWidget {
+  const RewardsCompanyTabs({
+    required this.tabs,
+    required this.selectedKey,
+    required this.rewards,
+    required this.onSelected,
+    super.key,
+  });
+
+  final List<RewardCompanyTab> tabs;
+  final String selectedKey;
+  final List<RewardItem> rewards;
+  final ValueChanged<RewardCompanyTab> onSelected;
+
+  int _countForTab(RewardCompanyTab tab) {
+    if (tab.key == 'all') return rewards.length;
+    if (tab.isGoldilocks) {
+      final idSet = tab.companyIds.toSet();
+      return rewards
+          .where((r) =>
+              r.companyIds.isEmpty || r.companyIds.any(idSet.contains))
+          .length;
+    }
+    return rewards
+        .where((r) => r.companyIds.any((id) => tab.companyIds.contains(id)))
+        .length;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: HygColors.border),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: tabs.map((tab) {
+            final isSelected = tab.key == selectedKey;
+            final count = _countForTab(tab);
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: InkWell(
+                onTap: () => onSelected(tab),
+                borderRadius: BorderRadius.circular(9),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? HygColors.gold
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: isSelected
+                          ? HygColors.goldStrong
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        tab.label,
+                        style: TextStyle(
+                          fontFamily: HygTypography.bodyFontFamily,
+                          fontSize: 13,
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w600,
+                          color: isSelected
+                              ? HygColors.ink
+                              : const Color(0xFF475569),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? Colors.white.withValues(alpha: 0.75)
+                              : const Color(0xFFE2E8F0),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$count',
+                          style: TextStyle(
+                            fontFamily: HygTypography.bodyFontFamily,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: isSelected
+                                ? HygColors.ink
+                                : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+}
+
 class RewardsPanel extends StatelessWidget {
   const RewardsPanel({
     required this.rewards,
     required this.searchQuery,
     required this.onEditReward,
     required this.onDeleteReward,
+    this.onToggleStatus,
     this.selectedCategory = 'All Categories',
     this.inventoryProducts = const [],
+    this.companies = const [],
+    this.showCompanyBadges = false,
     this.isLoading = false,
     this.onRefresh,
     super.key,
@@ -325,10 +506,26 @@ class RewardsPanel extends StatelessWidget {
   final String searchQuery;
   final ValueChanged<RewardItem> onEditReward;
   final ValueChanged<RewardItem> onDeleteReward;
+  final ValueChanged<RewardItem>? onToggleStatus;
   final String selectedCategory;
   final List<InventoryProductItem> inventoryProducts;
+  final List<CompanyPreview> companies;
+  final bool showCompanyBadges;
   final bool isLoading;
   final VoidCallback? onRefresh;
+
+  String _companyBadgeLabel(RewardItem reward) {
+    if (!showCompanyBadges || companies.isEmpty) return '';
+    if (reward.companyIds.isEmpty) return 'Goldilocks';
+    final matched = companies
+        .where((c) => reward.companyIds.contains(c.id))
+        .toList();
+    if (matched.isEmpty) return '';
+    if (matched.every((c) => isGoldilocksCompanyName(c.name))) {
+      return 'Goldilocks';
+    }
+    return matched.map((c) => c.name).join(', ');
+  }
 
   String _getCategoryForProduct(String productName) {
     final match = inventoryProducts.firstWhere(
@@ -467,8 +664,12 @@ class RewardsPanel extends StatelessWidget {
               (item) => _RewardRow(
                 reward: item,
                 category: _getCategoryForProduct(item.productName),
+                companyLabel: _companyBadgeLabel(item),
                 onEdit: () => onEditReward(item),
                 onDelete: () => onDeleteReward(item),
+                onToggleStatus: onToggleStatus != null
+                    ? () => onToggleStatus!(item)
+                    : null,
               ),
             ),
         ],
@@ -497,7 +698,7 @@ class _RewardsTableHeader extends StatelessWidget {
           Expanded(flex: 2, child: HeaderLabel('POINTS VALUE')),
           Expanded(flex: 2, child: HeaderLabel('STATUS')),
           SizedBox(
-            width: 88,
+            width: 128,
             child: Align(
               alignment: Alignment.centerRight,
               child: HeaderLabel('ACTIONS'),
@@ -513,14 +714,18 @@ class _RewardRow extends StatelessWidget {
   const _RewardRow({
     required this.reward,
     required this.category,
+    this.companyLabel = '',
     required this.onEdit,
     required this.onDelete,
+    this.onToggleStatus,
   });
 
   final RewardItem reward;
   final String category;
+  final String companyLabel;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onToggleStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -545,15 +750,32 @@ class _RewardRow extends StatelessWidget {
                 _buildRewardThumbnail(reward.imageUrl),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    reward.productName,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: HygTypography.bodyFontFamily,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F172A),
-                    ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        reward.productName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: HygTypography.bodyFontFamily,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      if (companyLabel.isNotEmpty)
+                        Text(
+                          companyLabel,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: HygTypography.bodyFontFamily,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],
@@ -666,10 +888,22 @@ class _RewardRow extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 88,
+            width: 128,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                if (onToggleStatus != null)
+                  IconButton(
+                    tooltip: isActive ? 'Deactivate reward' : 'Activate reward',
+                    onPressed: onToggleStatus,
+                    icon: Icon(
+                      isActive ? Icons.toggle_on : Icons.toggle_off,
+                      color: isActive
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFF94A3B8),
+                      size: 24,
+                    ),
+                  ),
                 IconButton(
                   tooltip: 'Edit reward',
                   onPressed: onEdit,
@@ -698,15 +932,25 @@ class _RewardRow extends StatelessWidget {
 }
 
 class AddRewardDialog extends StatefulWidget {
-  const AddRewardDialog({this.reward, super.key});
+  const AddRewardDialog({
+    this.reward,
+    this.session,
+    this.companies = const [],
+    this.initialCompanyIds = const [],
+    super.key,
+  });
 
   final RewardItem? reward;
+  final AdminLoginSession? session;
+  final List<CompanyPreview> companies;
+  final List<String> initialCompanyIds;
 
   @override
   State<AddRewardDialog> createState() => _AddRewardDialogState();
 }
 
 class _AddRewardDialogState extends State<AddRewardDialog> {
+  final _productNameController = TextEditingController();
   final _stocksController = TextEditingController();
   final _pointsValueController = TextEditingController();
   String _selectedProduct = 'Select product';
@@ -716,18 +960,58 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
   bool _isUploadHovered = false;
   bool _isSubmitting = false;
   String? _error;
+  late Set<String> _selectedCompanyIds;
+
+  List<String> get _goldilocksCompanyIds => widget.companies
+      .where((c) => isGoldilocksCompanyName(c.name))
+      .map((c) => c.id)
+      .toList(growable: false);
+
+  List<CompanyPreview> get _otherCompanies => widget.companies
+      .where((c) => !isGoldilocksCompanyName(c.name))
+      .toList()
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  bool get _isHr => widget.session?.isHr == true;
+
+  bool get _isGoldilocksTarget {
+    if (_isHr) {
+      return widget.session?.username.toLowerCase() == 'hyg_hr' ||
+          widget.companies.any((c) => isGoldilocksCompanyName(c.name));
+    }
+    if (_selectedCompanyIds.isEmpty) {
+      return true;
+    }
+    final goldSet = _goldilocksCompanyIds.toSet();
+    return _selectedCompanyIds.any(goldSet.contains);
+  }
 
   @override
   void initState() {
     super.initState();
     final r = widget.reward;
+    if (r != null && r.companyIds.isNotEmpty) {
+      _selectedCompanyIds = r.companyIds.toSet();
+    } else if (widget.initialCompanyIds.isNotEmpty) {
+      _selectedCompanyIds = widget.initialCompanyIds.toSet();
+    } else if (_isHr) {
+      _selectedCompanyIds = widget.companies.map((c) => c.id).toSet();
+    } else {
+      _selectedCompanyIds = _goldilocksCompanyIds.toSet();
+    }
+
     if (r != null) {
       _selectedProduct = r.productName;
+      _productNameController.text = r.productName;
       _stocksController.text = r.stocks.toString();
       _pointsValueController.text = r.pointsValue.toString();
       _selectedImagePath = r.imageUrl;
     }
-    _loadInventoryProducts();
+    if (_isGoldilocksTarget || widget.session?.isSuperAdmin == true) {
+      _loadInventoryProducts();
+    } else {
+      _isLoadingProducts = false;
+    }
   }
 
   Future<void> _pickRewardImage() async {
@@ -764,14 +1048,26 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
 
   @override
   void dispose() {
+    _productNameController.dispose();
     _stocksController.dispose();
     _pointsValueController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (_selectedProduct == 'Select product') {
+    final productName = _isGoldilocksTarget
+        ? _selectedProduct
+        : _productNameController.text.trim();
+    if (_isGoldilocksTarget && productName == 'Select product') {
       setState(() => _error = 'Please select a product.');
+      return;
+    }
+    if (!_isGoldilocksTarget && productName.isEmpty) {
+      setState(() => _error = 'Please enter a product name.');
+      return;
+    }
+    if (widget.companies.isNotEmpty && _selectedCompanyIds.isEmpty) {
+      setState(() => _error = 'Please select at least one company.');
       return;
     }
     final stocks = int.tryParse(_stocksController.text.trim());
@@ -791,23 +1087,27 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
       _isSubmitting = true;
     });
 
+    final targetCompanyIds = _selectedCompanyIds.toList(growable: false);
+
     try {
       RewardItem? result;
       if (widget.reward == null) {
         result = await RewardService.createReward(
-          productName: _selectedProduct,
+          productName: productName,
           stocks: stocks,
           pointsValue: points,
           imageUrl: _selectedImagePath,
+          companyIds: targetCompanyIds,
         );
       } else {
         result = await RewardService.updateReward(
           id: widget.reward!.id,
-          productName: _selectedProduct,
+          productName: productName,
           stocks: stocks,
           pointsValue: points,
           status: widget.reward!.status,
           imageUrl: _selectedImagePath,
+          companyIds: targetCompanyIds,
         );
       }
 
@@ -821,11 +1121,12 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
     if (!mounted) return;
     final fallbackItem = RewardItem(
       id: widget.reward?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
-      productName: _selectedProduct,
+      productName: productName,
       stocks: stocks,
       pointsValue: points,
       status: widget.reward?.status ?? 'Active',
       imageUrl: _selectedImagePath,
+      companyIds: targetCompanyIds,
     );
     Navigator.of(context).pop(fallbackItem);
   }
@@ -904,6 +1205,94 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
               ),
               const SizedBox(height: 14),
             ],
+            if (!_isHr && widget.companies.isNotEmpty) ...[
+              const Text(
+                'Company',
+                style: TextStyle(
+                  fontFamily: HygTypography.bodyFontFamily,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (_goldilocksCompanyIds.isNotEmpty)
+                    FilterChip(
+                      label: const Text('Goldilocks'),
+                      selected: _goldilocksCompanyIds.any(_selectedCompanyIds.contains),
+                      onSelected: (_) {
+                        setState(() {
+                          _selectedCompanyIds = _goldilocksCompanyIds.toSet();
+                          _error = null;
+                        });
+                      },
+                      selectedColor: const Color(0xFFFEF3C7),
+                      checkmarkColor: HygColors.ink,
+                    ),
+                  ..._otherCompanies.map((company) {
+                    final selected = _selectedCompanyIds.contains(company.id);
+                    return FilterChip(
+                      label: Text(company.name),
+                      selected: selected,
+                      onSelected: (value) {
+                        setState(() {
+                          final goldSet = _goldilocksCompanyIds.toSet();
+                          _selectedCompanyIds.removeAll(goldSet);
+                          if (value) {
+                            _selectedCompanyIds.add(company.id);
+                          } else {
+                            _selectedCompanyIds.remove(company.id);
+                          }
+                          _error = null;
+                        });
+                      },
+                      selectedColor: const Color(0xFFFEF3C7),
+                      checkmarkColor: HygColors.ink,
+                    );
+                  }),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ] else if (_isHr && !_isGoldilocksTarget && widget.companies.length > 1) ...[
+              const Text(
+                'Companies',
+                style: TextStyle(
+                  fontFamily: HygTypography.bodyFontFamily,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: widget.companies.map((company) {
+                  final selected = _selectedCompanyIds.contains(company.id);
+                  return FilterChip(
+                    label: Text(company.name),
+                    selected: selected,
+                    onSelected: (value) {
+                      setState(() {
+                        if (value) {
+                          _selectedCompanyIds.add(company.id);
+                        } else {
+                          _selectedCompanyIds.remove(company.id);
+                        }
+                        _error = null;
+                      });
+                    },
+                    selectedColor: const Color(0xFFFEF3C7),
+                    checkmarkColor: HygColors.ink,
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+            ],
             const Text(
               'Product Name',
               style: TextStyle(
@@ -918,18 +1307,48 @@ class _AddRewardDialogState extends State<AddRewardDialog> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: SearchableProductDropdown(
-                    products: _inventoryProducts,
-                    isLoading: _isLoadingProducts,
-                    onSelected: (selected) {
-                      setState(() {
-                        _selectedProduct = selected.itemName;
-                        final pointsVal = selected.price.round();
-                        _pointsValueController.text = pointsVal.toString();
-                        _error = null;
-                      });
-                    },
-                  ),
+                  child: _isGoldilocksTarget
+                      ? SearchableProductDropdown(
+                          products: _inventoryProducts,
+                          isLoading: _isLoadingProducts,
+                          initialProduct: widget.reward?.productName,
+                          onSelected: (selected) {
+                            setState(() {
+                              _selectedProduct = selected.itemName;
+                              final pointsVal = selected.price.round();
+                              _pointsValueController.text = pointsVal.toString();
+                              _error = null;
+                            });
+                          },
+                        )
+                      : TextField(
+                          controller: _productNameController,
+                          onChanged: (_) {
+                            if (_error != null) setState(() => _error = null);
+                          },
+                          decoration: InputDecoration(
+                            hintText: 'Enter product name',
+                            hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(color: HygColors.goldStrong),
+                            ),
+                          ),
+                        ),
                 ),
                 const SizedBox(width: 12),
                 if (_selectedImagePath != null && _selectedImagePath!.trim().isNotEmpty)
@@ -1171,12 +1590,14 @@ class SearchableProductDropdown extends StatefulWidget {
     required this.products,
     required this.isLoading,
     required this.onSelected,
+    this.initialProduct,
     super.key,
   });
 
   final List<InventoryProductItem> products;
   final bool isLoading;
   final ValueChanged<InventoryProductItem> onSelected;
+  final String? initialProduct;
 
   @override
   State<SearchableProductDropdown> createState() =>
@@ -1189,7 +1610,14 @@ class _SearchableProductDropdownState
   final _layerLink = LayerLink();
   OverlayEntry? _overlayEntry;
   bool _isOpen = false;
-  String _selectedTitle = 'Select product';
+  late String _selectedTitle;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialProduct?.trim() ?? '';
+    _selectedTitle = initial.isNotEmpty ? initial : 'Select product';
+  }
 
   @override
   void dispose() {

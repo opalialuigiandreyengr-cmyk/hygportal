@@ -167,6 +167,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       case HrSection.badges:
       case HrSection.trainings:
       case HrSection.rewardsReports:
+      case HrSection.perksAccess:
       case HrSection.eventsAndActivities:
       case HrSection.auditTrail:
         break;
@@ -914,6 +915,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           HrSection.badges,
           HrSection.trainings,
           HrSection.rewardsReports,
+          HrSection.perksAccess,
           HrSection.eventsAndActivities,
           HrSection.auditTrail,
         }.contains(section)) {
@@ -2652,6 +2654,8 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                           TrainingsScreen(employees: _employees),
                         ] else if (_activeSection == HrSection.rewardsReports) ...[
                           const RewardsReportsScreen(),
+                        ] else if (_activeSection == HrSection.perksAccess) ...[
+                          PerksAccessScreen(session: widget.session),
                         ] else if (_activeSection == HrSection.eventsAndActivities) ...[
                           EventsAndActivitiesScreen(
                             session: widget.session,
@@ -2842,6 +2846,7 @@ class HrSidebar extends StatelessWidget {
                         HrSection.badges,
                         HrSection.trainings,
                         HrSection.rewardsReports,
+                        HrSection.perksAccess,
                       }.contains(activeSection),
                       items: [
                         HrDropdownItem(
@@ -2880,6 +2885,14 @@ class HrSidebar extends StatelessWidget {
                           active: activeSection == HrSection.rewardsReports,
                           onTap: () => onSelectSection(HrSection.rewardsReports),
                         ),
+                        if (session.isSuperAdmin ||
+                            session.username.toLowerCase() == 'hyg_hr')
+                          HrDropdownItem(
+                            icon: Icons.shield_outlined,
+                            label: 'Perks Access',
+                            active: activeSection == HrSection.perksAccess,
+                            onTap: () => onSelectSection(HrSection.perksAccess),
+                          ),
                       ],
                     ),
                   ],
@@ -3263,6 +3276,7 @@ enum HrSection {
   badges,
   trainings,
   rewardsReports,
+  perksAccess,
   eventsAndActivities,
   auditTrail,
 }

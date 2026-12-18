@@ -44,6 +44,7 @@ part 'src/redemption_requests_screen.dart';
 part 'src/badges_screen.dart';
 part 'src/trainings_screen.dart';
 part 'src/rewards_reports_screen.dart';
+part 'src/perks_access_screen.dart';
 part 'src/audit_trail_screen.dart';
 part 'src/shared_widgets.dart';
 part 'src/models.dart';

@@ -120,6 +120,7 @@ class AdminAuthService {
     BadgesDatabaseService.invalidateCache();
     TrainingsDatabaseService.invalidateCache();
     RewardsReportsScreen.invalidateCache();
+    PerksAccessService.invalidateCache();
     await _client.auth.signOut();
   }
 }
@@ -7752,6 +7753,142 @@ class TrainingsDatabaseService {
         ],
       ),
     ];
+  }
+}
+
+class PerksAccessRecord {
+  const PerksAccessRecord({
+    required this.employeeId,
+    required this.employeeCode,
+    required this.employeeName,
+    required this.departmentName,
+    required this.positionName,
+    required this.companyName,
+    required this.isBlocked,
+    required this.reason,
+    this.blockedBy,
+    this.blockedAt,
+    this.updatedAt,
+  });
+
+  final String employeeId;
+  final String employeeCode;
+  final String employeeName;
+  final String departmentName;
+  final String positionName;
+  final String companyName;
+  final bool isBlocked;
+  final String reason;
+  final String? blockedBy;
+  final DateTime? blockedAt;
+  final DateTime? updatedAt;
+
+  PerksAccessRecord copyWith({
+    bool? isBlocked,
+    String? reason,
+    String? blockedBy,
+    DateTime? blockedAt,
+    DateTime? updatedAt,
+  }) {
+    return PerksAccessRecord(
+      employeeId: employeeId,
+      employeeCode: employeeCode,
+      employeeName: employeeName,
+      departmentName: departmentName,
+      positionName: positionName,
+      companyName: companyName,
+      isBlocked: isBlocked ?? this.isBlocked,
+      reason: reason ?? this.reason,
+      blockedBy: blockedBy ?? this.blockedBy,
+      blockedAt: blockedAt ?? this.blockedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+}
+
+class PerksAccessService {
+  static final _client = Supabase.instance.client;
+  static const String defaultBannerMessage =
+      'Product Charging and Discount is currently on hold. You are temporarily suspended from applying perks due to observed abuse of privilege.';
+
+  static List<PerksAccessRecord>? _cachedRecords;
+  static DateTime? _lastFetched;
+  static const Duration _dedupingInterval = Duration(minutes: 2);
+
+  static bool get hasValidCache =>
+      _cachedRecords != null &&
+      _lastFetched != null &&
+      DateTime.now().difference(_lastFetched!) < _dedupingInterval;
+
+  static List<PerksAccessRecord>? get cachedRecords =>
+      _cachedRecords != null ? List<PerksAccessRecord>.from(_cachedRecords!) : null;
+
+  static void invalidateCache() {
+    _cachedRecords = null;
+    _lastFetched = null;
+  }
+
+  static PerksAccessRecord _fromMap(Map<String, dynamic> map) {
+    return PerksAccessRecord(
+      employeeId: map['employee_id']?.toString() ?? '',
+      employeeCode: map['employee_code']?.toString() ?? '',
+      employeeName: map['employee_name']?.toString() ?? 'Employee',
+      departmentName: map['department_name']?.toString() ?? 'General',
+      positionName: map['position_name']?.toString() ?? 'Staff',
+      companyName: map['company_name']?.toString() ?? 'Goldilocks',
+      isBlocked: map['is_blocked'] == true,
+      reason: (map['reason']?.toString() ?? '').trim().isNotEmpty
+          ? map['reason'].toString().trim()
+          : defaultBannerMessage,
+      blockedBy: map['blocked_by']?.toString(),
+      blockedAt: map['blocked_at'] != null
+          ? DateTime.tryParse(map['blocked_at'].toString())
+          : null,
+      updatedAt: map['updated_at'] != null
+          ? DateTime.tryParse(map['updated_at'].toString())
+          : null,
+    );
+  }
+
+  static Future<List<PerksAccessRecord>> loadEmployees({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && hasValidCache) {
+      return List<PerksAccessRecord>.from(_cachedRecords!);
+    }
+
+    final response = await _client.rpc('admin_get_perks_access_employees');
+    final list = <PerksAccessRecord>[];
+    if (response is List) {
+      for (final raw in response) {
+        if (raw is Map) {
+          list.add(_fromMap(Map<String, dynamic>.from(raw)));
+        }
+      }
+    }
+    _cachedRecords = List<PerksAccessRecord>.from(list);
+    _lastFetched = DateTime.now();
+    return list;
+  }
+
+  static Future<void> setEmployeeBlocked({
+    required String employeeId,
+    required bool isBlocked,
+    String? reason,
+    String? performedBy,
+  }) async {
+    invalidateCache();
+    await _client.rpc(
+      'admin_set_employee_perk_block',
+      params: {
+        'p_employee_id': employeeId,
+        'p_is_blocked': isBlocked,
+        'p_reason': (reason ?? '').trim().isNotEmpty
+            ? reason!.trim()
+            : defaultBannerMessage,
+        'p_performed_by': performedBy,
+      },
+    );
   }
 }
 

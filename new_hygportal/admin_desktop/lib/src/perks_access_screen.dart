@@ -1,0 +1,722 @@
+part of '../main.dart';
+
+class PerksAccessScreen extends StatefulWidget {
+  const PerksAccessScreen({
+    this.session,
+    super.key,
+  });
+
+  final AdminLoginSession? session;
+
+  @override
+  State<PerksAccessScreen> createState() => _PerksAccessScreenState();
+}
+
+class _PerksAccessScreenState extends State<PerksAccessScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  List<PerksAccessRecord> _records = [];
+  bool _isLoading = true;
+  String? _error;
+  String _statusFilter = 'All'; // 'All', 'Blocked', 'Allowed'
+
+  @override
+  void initState() {
+    super.initState();
+    final cached = PerksAccessService.cachedRecords;
+    if (cached != null) {
+      _records = cached;
+      _isLoading = false;
+    }
+    if (!PerksAccessService.hasValidCache) {
+      unawaited(_loadData());
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadData({bool forceRefresh = false}) async {
+    if (_records.isEmpty && mounted) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
+    try {
+      final list = await PerksAccessService.loadEmployees(
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _records = list;
+        _isLoading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  List<PerksAccessRecord> get _filteredRecords {
+    final query = _searchController.text.trim().toLowerCase();
+    return _records.where((r) {
+      if (_statusFilter == 'Blocked' && !r.isBlocked) return false;
+      if (_statusFilter == 'Allowed' && r.isBlocked) return false;
+      if (query.isEmpty) return true;
+      return r.employeeName.toLowerCase().contains(query) ||
+          r.employeeCode.toLowerCase().contains(query) ||
+          r.departmentName.toLowerCase().contains(query) ||
+          r.companyName.toLowerCase().contains(query);
+    }).toList(growable: false);
+  }
+
+  Future<void> _toggleBlock(PerksAccessRecord record) async {
+    if (record.isBlocked) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Lift Perks Block'),
+          content: Text(
+            'Restore Perks tab and Apply Discount access for ${record.employeeName}?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Lift Block'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      await _applyBlockChange(record, isBlocked: false, reason: record.reason);
+      return;
+    }
+
+    final reasonController = TextEditingController(
+      text: PerksAccessService.defaultBannerMessage,
+    );
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Container(
+          width: 480,
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEE2E2),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.block_outlined,
+                      color: Color(0xFFDC2626),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Block Perks Access',
+                          style: TextStyle(
+                            fontFamily: HygTypography.headingFontFamily,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: HygColors.ink,
+                          ),
+                        ),
+                        Text(
+                          '${record.employeeName} (${record.companyName})',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: HygTypography.bodyFontFamily,
+                            fontSize: 12.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const Divider(color: Color(0xFFE2E8F0), height: 1),
+              const SizedBox(height: 16),
+              const Text(
+                'Mobile Banner Message',
+                style: TextStyle(
+                  fontFamily: HygTypography.bodyFontFamily,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF334155),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Shown when the employee taps the Perks tab or Apply Perks button on the mobile Dashboard.',
+                style: TextStyle(
+                  fontFamily: HygTypography.bodyFontFamily,
+                  fontSize: 12,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonController,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  hintText: PerksAccessService.defaultBannerMessage,
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: HygColors.goldStrong),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 10),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFDC2626),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () =>
+                        Navigator.of(ctx).pop(reasonController.text.trim()),
+                    icon: const Icon(Icons.block, size: 17),
+                    label: const Text('Confirm Block'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    reasonController.dispose();
+    if (result == null) return;
+    await _applyBlockChange(record, isBlocked: true, reason: result);
+  }
+
+  Future<void> _applyBlockChange(
+    PerksAccessRecord record, {
+    required bool isBlocked,
+    required String reason,
+  }) async {
+    try {
+      await PerksAccessService.setEmployeeBlocked(
+        employeeId: record.employeeId,
+        isBlocked: isBlocked,
+        reason: reason,
+        performedBy: widget.session?.username,
+      );
+      if (!mounted) return;
+      setState(() {
+        final idx = _records.indexWhere((r) => r.employeeId == record.employeeId);
+        if (idx >= 0) {
+          _records[idx] = _records[idx].copyWith(
+            isBlocked: isBlocked,
+            reason: reason.isNotEmpty
+                ? reason
+                : PerksAccessService.defaultBannerMessage,
+            blockedBy: isBlocked ? widget.session?.username : null,
+            blockedAt: DateTime.now(),
+          );
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isBlocked
+                ? 'Blocked ${record.employeeName} from accessing Perks.'
+                : 'Restored Perks access for ${record.employeeName}.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filteredRecords;
+    final blockedCount = _records.where((r) => r.isBlocked).length;
+    final allowedCount = _records.length - blockedCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HygColors.border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.shield_outlined,
+                color: HygColors.goldStrong,
+                size: 40,
+              ),
+              const SizedBox(width: 14),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Perks Access Control',
+                      style: TextStyle(
+                        fontFamily: HygTypography.headingFontFamily,
+                        fontFamilyFallback: HygTypography.headingFallbacks,
+                        color: HygColors.ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Block or restore Goldilocks employees from accessing the mobile Perks tab and Apply Discount screen.',
+                      style: TextStyle(
+                        fontFamily: HygTypography.bodyFontFamily,
+                        color: Color(0xFF64748B),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(120, 44),
+                  foregroundColor: HygColors.ink,
+                  side: const BorderSide(color: HygColors.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: _isLoading ? null : () => _loadData(forceRefresh: true),
+                icon: _isLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
+                label: Text(_isLoading ? 'Refreshing...' : 'Refresh'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            _buildStatCard(
+              'Goldilocks Employees',
+              '${_records.length}',
+              Icons.groups_outlined,
+              const Color(0xFF2563EB),
+              const Color(0xFFEFF6FF),
+            ),
+            const SizedBox(width: 12),
+            _buildStatCard(
+              'Active Perks Access',
+              '$allowedCount',
+              Icons.check_circle_outline,
+              const Color(0xFF16A34A),
+              const Color(0xFFF0FDF4),
+            ),
+            const SizedBox(width: 12),
+            _buildStatCard(
+              'Blocked from Perks',
+              '$blockedCount',
+              Icons.block_outlined,
+              const Color(0xFFDC2626),
+              const Color(0xFFFEF2F2),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: HygColors.border),
+                ),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'Search Goldilocks employee, code, department, or company...',
+                    hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                    prefixIcon: Icon(Icons.search, color: Color(0xFF94A3B8), size: 20),
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: HygColors.border),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _statusFilter,
+                  items: const [
+                    DropdownMenuItem(value: 'All', child: Text('All Statuses')),
+                    DropdownMenuItem(value: 'Blocked', child: Text('Blocked Only')),
+                    DropdownMenuItem(value: 'Allowed', child: Text('Allowed Only')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setState(() => _statusFilter = val);
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: HygColors.border),
+          ),
+          child: _isLoading && _records.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : _error != null && _records.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 36),
+                      child: Center(
+                        child: Text(
+                          'Unable to load Perks Access list: $_error',
+                          style: const TextStyle(color: Color(0xFFDC2626)),
+                        ),
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Employees (${filtered.length})',
+                          style: const TextStyle(
+                            fontFamily: HygTypography.headingFontFamily,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: HygColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          height: 40,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: HygColors.background,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 3, child: HeaderLabel('EMPLOYEE')),
+                              Expanded(flex: 2, child: HeaderLabel('COMPANY & DEPT')),
+                              Expanded(flex: 2, child: HeaderLabel('PERKS STATUS')),
+                              Expanded(flex: 3, child: HeaderLabel('HOLD MESSAGE')),
+                              SizedBox(
+                                width: 136,
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: HeaderLabel('ACTION'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (filtered.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 36),
+                            child: Center(
+                              child: Text(
+                                'No Goldilocks employees match your filter.',
+                                style: TextStyle(color: Color(0xFF64748B)),
+                              ),
+                            ),
+                          )
+                        else
+                          ...filtered.map((rec) => _buildRow(rec)),
+                      ],
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatCard(
+    String label,
+    String value,
+    IconData icon,
+    Color color,
+    Color bgColor,
+  ) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: HygColors.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontFamily: HygTypography.headingFontFamily,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: HygColors.ink,
+                  ),
+                ),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontFamily: HygTypography.bodyFontFamily,
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRow(PerksAccessRecord rec) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: rec.isBlocked ? const Color(0xFFFFFBFB) : Colors.white,
+        border: Border.all(
+          color: rec.isBlocked ? const Color(0xFFFECACA) : HygColors.border,
+        ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  rec.employeeName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: HygTypography.bodyFontFamily,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                if (rec.employeeCode.isNotEmpty)
+                  Text(
+                    rec.employeeCode,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  rec.companyName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF334155),
+                  ),
+                ),
+                Text(
+                  '${rec.departmentName} • ${rec.positionName}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: rec.isBlocked
+                      ? const Color(0xFFFEE2E2)
+                      : const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  rec.isBlocked ? 'Blocked' : 'Allowed',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: rec.isBlocked
+                        ? const Color(0xFFB91C1C)
+                        : const Color(0xFF15803D),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(
+              rec.isBlocked ? rec.reason : '—',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                color: Color(0xFF64748B),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 136,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: rec.isBlocked
+                  ? OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF15803D),
+                        side: const BorderSide(color: Color(0xFF86EFAC)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                      ),
+                      onPressed: () => _toggleBlock(rec),
+                      icon: const Icon(Icons.lock_open_outlined, size: 16),
+                      label: const Text('Lift Block', style: TextStyle(fontSize: 12.5)),
+                    )
+                  : ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                      ),
+                      onPressed: () => _toggleBlock(rec),
+                      icon: const Icon(Icons.block, size: 16),
+                      label: const Text('Block Perks', style: TextStyle(fontSize: 12.5)),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

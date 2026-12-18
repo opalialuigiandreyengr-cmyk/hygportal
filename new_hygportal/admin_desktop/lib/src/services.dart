@@ -121,6 +121,7 @@ class AdminAuthService {
     TrainingsDatabaseService.invalidateCache();
     RewardsReportsScreen.invalidateCache();
     PerksAccessService.invalidateCache();
+    AdminNotificationsService.dispose();
     await _client.auth.signOut();
   }
 }

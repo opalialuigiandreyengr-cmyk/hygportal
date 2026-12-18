@@ -161,6 +161,7 @@ class AdminNotificationsService {
   static void dispose() {
     _pollingTimer?.cancel();
     _pollingTimer = null;
+    _isInitialized = false;
   }
 
   static Future<void> _purgeOldNotifications() async {
@@ -205,6 +206,9 @@ class AdminNotificationsService {
   static Future<List<AdminNotificationItem>> loadNotifications({
     bool silent = false,
   }) async {
+    if (Supabase.instance.client.auth.currentSession == null) {
+      return notificationsNotifier.value;
+    }
     if (_isLoading) return notificationsNotifier.value;
     _isLoading = true;
 

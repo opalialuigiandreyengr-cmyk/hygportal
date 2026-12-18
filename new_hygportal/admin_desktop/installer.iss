@@ -1,12 +1,12 @@
 [Setup]
 AppId={{D37E77A1-4F2E-4F8A-9A8E-2B8F4C2E9D10}
 AppName=HYG Admin Desktop
-AppVersion=1.0.3
+AppVersion=1.0.4
 AppPublisher=HYG Portal
 DefaultDirName={autopf}\HYG Admin Desktop
 DefaultGroupName=HYG Admin Desktop
 OutputDir=installer_output
-OutputBaseFilename=HYG_Admin_Desktop_Setup_v1.0.3
+OutputBaseFilename=HYG_Admin_Desktop_Setup_v1.0.4
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

@@ -1,5 +1,5 @@
 #define MyAppName "HYG Admin Desktop"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.4"
 #define MyAppPublisher "HYG"
 #define MyAppExeName "admin_desktop.exe"
 

@@ -7807,12 +7807,101 @@ class PerksAccessRecord {
   }
 }
 
+class PerkReopenWindow {
+  const PerkReopenWindow({
+    required this.start,
+    required this.end,
+  });
+
+  final String start; // YYYY-MM-DD
+  final String end;   // YYYY-MM-DD
+
+  factory PerkReopenWindow.fromMap(Map<String, dynamic> map) {
+    return PerkReopenWindow(
+      start: (map['start']?.toString() ?? '').trim(),
+      end: (map['end']?.toString() ?? '').trim(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'start': start,
+        'end': end,
+      };
+
+  bool containsYmd(String ymd) =>
+      start.isNotEmpty && end.isNotEmpty && ymd.compareTo(start) >= 0 && ymd.compareTo(end) <= 0;
+
+  String formatLabel() {
+    final s = DateTime.tryParse(start);
+    final e = DateTime.tryParse(end);
+    if (s == null || e == null) return '$start – $end';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final sm = months[s.month - 1];
+    final em = months[e.month - 1];
+    if (s.year == e.year && s.month == e.month && s.day == e.day) {
+      return '$sm ${s.day}, ${s.year}';
+    }
+    if (s.year == e.year && s.month == e.month) {
+      return '$sm ${s.day}–${e.day}, ${s.year}';
+    }
+    if (s.year == e.year) {
+      return '$sm ${s.day} – $em ${e.day}, ${s.year}';
+    }
+    return '$sm ${s.day}, ${s.year} – $em ${e.day}, ${e.year}';
+  }
+}
+
+class PerkServiceSettings {
+  const PerkServiceSettings({
+    required this.isSuspended,
+    required this.reopenWindows,
+    this.updatedBy,
+    this.updatedAt,
+  });
+
+  final bool isSuspended;
+  final List<PerkReopenWindow> reopenWindows;
+  final String? updatedBy;
+  final DateTime? updatedAt;
+
+  bool isLiftedForYmd(String ymd) {
+    if (!isSuspended) return true;
+    return reopenWindows.any((w) => w.containsYmd(ymd));
+  }
+
+  String formatWindowsSummary() {
+    if (reopenWindows.isEmpty) return '';
+    final labels = reopenWindows.map((w) => w.formatLabel()).toList(growable: false);
+    if (labels.length == 1) return labels.first;
+    if (labels.length == 2) return '${labels[0]} and ${labels[1]}';
+    return '${labels.sublist(0, labels.length - 1).join(', ')}, and ${labels.last}';
+  }
+
+  PerkServiceSettings copyWith({
+    bool? isSuspended,
+    List<PerkReopenWindow>? reopenWindows,
+    String? updatedBy,
+    DateTime? updatedAt,
+  }) {
+    return PerkServiceSettings(
+      isSuspended: isSuspended ?? this.isSuspended,
+      reopenWindows: reopenWindows ?? this.reopenWindows,
+      updatedBy: updatedBy ?? this.updatedBy,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+}
+
 class PerksAccessService {
   static final _client = Supabase.instance.client;
   static const String defaultBannerMessage =
       'Product Charging and Discount is currently on hold. You are temporarily suspended from applying perks due to observed abuse of privilege.';
 
   static List<PerksAccessRecord>? _cachedRecords;
+  static PerkServiceSettings? _cachedServiceSettings;
   static DateTime? _lastFetched;
   static const Duration _dedupingInterval = Duration(minutes: 2);
 
@@ -7824,9 +7913,89 @@ class PerksAccessService {
   static List<PerksAccessRecord>? get cachedRecords =>
       _cachedRecords != null ? List<PerksAccessRecord>.from(_cachedRecords!) : null;
 
+  static PerkServiceSettings? get cachedServiceSettings => _cachedServiceSettings;
+
   static void invalidateCache() {
     _cachedRecords = null;
+    _cachedServiceSettings = null;
     _lastFetched = null;
+  }
+
+  static PerkServiceSettings _serviceSettingsFromMap(Map<String, dynamic> map) {
+    final rawWindows = map['reopen_windows'];
+    final windows = <PerkReopenWindow>[];
+    if (rawWindows is List) {
+      for (final item in rawWindows) {
+        if (item is Map) {
+          final parsed = PerkReopenWindow.fromMap(Map<String, dynamic>.from(item));
+          if (parsed.start.isNotEmpty && parsed.end.isNotEmpty) {
+            windows.add(parsed);
+          }
+        }
+      }
+    }
+    windows.sort((a, b) => a.start.compareTo(b.start));
+    return PerkServiceSettings(
+      isSuspended: map['is_suspended'] == true,
+      reopenWindows: windows,
+      updatedBy: map['updated_by']?.toString(),
+      updatedAt: map['updated_at'] != null
+          ? DateTime.tryParse(map['updated_at'].toString())
+          : null,
+    );
+  }
+
+  static Future<PerkServiceSettings> loadServiceSettings({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _cachedServiceSettings != null) {
+      return _cachedServiceSettings!;
+    }
+    final response = await _client.rpc('get_perk_service_settings');
+    Map<String, dynamic>? row;
+    if (response is List && response.isNotEmpty && response.first is Map) {
+      row = Map<String, dynamic>.from(response.first as Map);
+    } else if (response is Map) {
+      row = Map<String, dynamic>.from(response);
+    }
+    final settings = row != null
+        ? _serviceSettingsFromMap(row)
+        : const PerkServiceSettings(isSuspended: false, reopenWindows: []);
+    _cachedServiceSettings = settings;
+    return settings;
+  }
+
+  static Future<PerkServiceSettings> updateServiceSettings({
+    required bool isSuspended,
+    required List<PerkReopenWindow> reopenWindows,
+    String? performedBy,
+  }) async {
+    final sorted = List<PerkReopenWindow>.from(reopenWindows)
+      ..sort((a, b) => a.start.compareTo(b.start));
+    final response = await _client.rpc(
+      'admin_update_perk_service_settings',
+      params: {
+        'p_is_suspended': isSuspended,
+        'p_reopen_windows': sorted.map((w) => w.toJson()).toList(),
+        'p_performed_by': performedBy,
+      },
+    );
+    Map<String, dynamic>? row;
+    if (response is List && response.isNotEmpty && response.first is Map) {
+      row = Map<String, dynamic>.from(response.first as Map);
+    } else if (response is Map) {
+      row = Map<String, dynamic>.from(response);
+    }
+    final updated = row != null
+        ? _serviceSettingsFromMap(row)
+        : PerkServiceSettings(
+            isSuspended: isSuspended,
+            reopenWindows: sorted,
+            updatedBy: performedBy,
+            updatedAt: DateTime.now(),
+          );
+    _cachedServiceSettings = updated;
+    return updated;
   }
 
   static PerksAccessRecord _fromMap(Map<String, dynamic> map) {

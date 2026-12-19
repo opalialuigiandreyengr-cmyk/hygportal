@@ -15,7 +15,12 @@ class PerksAccessScreen extends StatefulWidget {
 class _PerksAccessScreenState extends State<PerksAccessScreen> {
   final TextEditingController _searchController = TextEditingController();
   List<PerksAccessRecord> _records = [];
+  PerkServiceSettings _serviceSettings = const PerkServiceSettings(
+    isSuspended: false,
+    reopenWindows: [],
+  );
   bool _isLoading = true;
+  bool _isSavingSchedule = false;
   String? _error;
   String _statusFilter = 'All'; // 'All', 'Blocked', 'Allowed'
 
@@ -23,11 +28,15 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
   void initState() {
     super.initState();
     final cached = PerksAccessService.cachedRecords;
+    final cachedSettings = PerksAccessService.cachedServiceSettings;
     if (cached != null) {
       _records = cached;
+      if (cachedSettings != null) {
+        _serviceSettings = cachedSettings;
+      }
       _isLoading = false;
     }
-    if (!PerksAccessService.hasValidCache) {
+    if (!PerksAccessService.hasValidCache || cachedSettings == null) {
       unawaited(_loadData());
     }
   }
@@ -46,12 +55,14 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
       });
     }
     try {
-      final list = await PerksAccessService.loadEmployees(
-        forceRefresh: forceRefresh,
-      );
+      final results = await Future.wait([
+        PerksAccessService.loadEmployees(forceRefresh: forceRefresh),
+        PerksAccessService.loadServiceSettings(forceRefresh: forceRefresh),
+      ]);
       if (!mounted) return;
       setState(() {
-        _records = list;
+        _records = results[0] as List<PerksAccessRecord>;
+        _serviceSettings = results[1] as PerkServiceSettings;
         _isLoading = false;
         _error = null;
       });
@@ -75,6 +86,404 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
           r.departmentName.toLowerCase().contains(query) ||
           r.companyName.toLowerCase().contains(query);
     }).toList(growable: false);
+  }
+
+  String _formatYmd(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  Future<void> _saveServiceSettings(
+    PerkServiceSettings next, {
+    required String successMessage,
+  }) async {
+    final previous = _serviceSettings;
+    setState(() {
+      _serviceSettings = next;
+      _isSavingSchedule = true;
+    });
+    try {
+      final saved = await PerksAccessService.updateServiceSettings(
+        isSuspended: next.isSuspended,
+        reopenWindows: next.reopenWindows,
+        performedBy: widget.session?.username,
+      );
+      if (!mounted) return;
+      setState(() {
+        _serviceSettings = saved;
+        _isSavingSchedule = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(successMessage)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _serviceSettings = previous;
+        _isSavingSchedule = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleGlobalSuspension(bool suspend) async {
+    final next = _serviceSettings.copyWith(isSuspended: suspend);
+    await _saveServiceSettings(
+      next,
+      successMessage: suspend
+          ? 'Product Charging & Discount is now suspended.'
+          : 'Product Charging & Discount suspension lifted.',
+    );
+  }
+
+  Future<void> _addReopenDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 1, 1, 1),
+      lastDate: DateTime(now.year + 5, 12, 31),
+      initialDateRange: DateTimeRange(
+        start: now,
+        end: now.add(const Duration(days: 2)),
+      ),
+      helpText: 'Select Reopen Date Range',
+      saveText: 'Add Range',
+    );
+    if (picked == null) return;
+    final newWindow = PerkReopenWindow(
+      start: _formatYmd(picked.start),
+      end: _formatYmd(picked.end),
+    );
+    final exists = _serviceSettings.reopenWindows.any(
+      (w) => w.start == newWindow.start && w.end == newWindow.end,
+    );
+    if (exists) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('That reopen date range is already added.')),
+      );
+      return;
+    }
+    final updatedWindows = [..._serviceSettings.reopenWindows, newWindow]
+      ..sort((a, b) => a.start.compareTo(b.start));
+    await _saveServiceSettings(
+      _serviceSettings.copyWith(reopenWindows: updatedWindows),
+      successMessage: 'Added reopen window: ${newWindow.formatLabel()}.',
+    );
+  }
+
+  Future<void> _removeReopenWindow(PerkReopenWindow target) async {
+    final updatedWindows = _serviceSettings.reopenWindows
+        .where((w) => !(w.start == target.start && w.end == target.end))
+        .toList(growable: false);
+    await _saveServiceSettings(
+      _serviceSettings.copyWith(reopenWindows: updatedWindows),
+      successMessage: 'Removed reopen window: ${target.formatLabel()}.',
+    );
+  }
+
+  Future<void> _clearAllReopenWindows() async {
+    await _saveServiceSettings(
+      _serviceSettings.copyWith(reopenWindows: const []),
+      successMessage: 'Cleared all temporary reopen date ranges.',
+    );
+  }
+
+  Widget _buildGlobalScheduleCard() {
+    final todayYmd = _formatYmd(DateTime.now());
+    final isSuspended = _serviceSettings.isSuspended;
+    final isLiftedToday = _serviceSettings.isLiftedForYmd(todayYmd);
+    final windowsSummary = _serviceSettings.formatWindowsSummary();
+
+    final Color badgeBg;
+    final Color badgeText;
+    final String badgeLabel;
+    if (!isSuspended) {
+      badgeBg = const Color(0xFFDCFCE7);
+      badgeText = const Color(0xFF15803D);
+      badgeLabel = 'Service Active';
+    } else if (isLiftedToday) {
+      badgeBg = const Color(0xFFDCFCE7);
+      badgeText = const Color(0xFF15803D);
+      badgeLabel = 'Temporarily Reopened';
+    } else {
+      badgeBg = const Color(0xFFFEE2E2);
+      badgeText = const Color(0xFFB91C1C);
+      badgeLabel = 'Service Suspended';
+    }
+
+    final String previewText;
+    if (!isSuspended) {
+      previewText =
+          'No suspension banner shown. Employees can apply for Product Charging & Discount normally.';
+    } else if (isLiftedToday) {
+      previewText = windowsSummary.isNotEmpty
+          ? 'Suspension Temporarily Lifted: Product Charging and Discount is temporarily open for $windowsSummary.'
+          : 'Suspension Temporarily Lifted.';
+    } else if (windowsSummary.isNotEmpty) {
+      previewText =
+          'Service Suspended: Product Charging & Discount is currently suspended and applications are disabled. It will temporarily reopen on $windowsSummary.';
+    } else {
+      previewText =
+          'Service Suspended: Product Charging & Discount is currently suspended and applications are disabled until further notice.';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isSuspended && !isLiftedToday
+              ? const Color(0xFFFECACA)
+              : HygColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: isSuspended && !isLiftedToday
+                      ? const Color(0xFFFEE2E2)
+                      : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  isSuspended
+                      ? Icons.event_busy_outlined
+                      : Icons.event_available_outlined,
+                  color: isSuspended && !isLiftedToday
+                      ? const Color(0xFFDC2626)
+                      : HygColors.goldStrong,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          'Global Product Charging & Discount Suspension',
+                          style: TextStyle(
+                            fontFamily: HygTypography.headingFontFamily,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: HygColors.ink,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            badgeLabel,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: badgeText,
+                            ),
+                          ),
+                        ),
+                        if (_isSavingSchedule) ...[
+                          const SizedBox(width: 10),
+                          const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Suspend Product Charging & Discount across the mobile app and set temporary reopen date ranges.',
+                      style: TextStyle(
+                        fontFamily: HygTypography.bodyFontFamily,
+                        fontSize: 12.5,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Row(
+                children: [
+                  Text(
+                    isSuspended ? 'Suspended' : 'Active',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: isSuspended
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFF15803D),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch(
+                    value: isSuspended,
+                    activeThumbColor: const Color(0xFFDC2626),
+                    onChanged: _isSavingSchedule ? null : _toggleGlobalSuspension,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(color: Color(0xFFE2E8F0), height: 1),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Temporary Reopen Date Ranges',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'Apply Discount will automatically reopen during these dates and update the mobile banner.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_serviceSettings.reopenWindows.isNotEmpty) ...[
+                TextButton(
+                  onPressed: _isSavingSchedule ? null : _clearAllReopenWindows,
+                  child: const Text('Clear All'),
+                ),
+                const SizedBox(width: 6),
+              ],
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: HygColors.ink,
+                  side: const BorderSide(color: HygColors.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: _isSavingSchedule ? null : _addReopenDateRange,
+                icon: const Icon(Icons.date_range_outlined, size: 17),
+                label: const Text('Add Reopen Date Range'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_serviceSettings.reopenWindows.isEmpty)
+            const Text(
+              'No reopen date ranges configured.',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontStyle: FontStyle.italic,
+                color: Color(0xFF94A3B8),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _serviceSettings.reopenWindows
+                  .map(
+                    (w) => Chip(
+                      backgroundColor: const Color(0xFFF8FAFC),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      avatar: const Icon(
+                        Icons.calendar_today_outlined,
+                        size: 15,
+                        color: Color(0xFF475569),
+                      ),
+                      label: Text(
+                        w.formatLabel(),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                      deleteIcon: const Icon(Icons.close, size: 16),
+                      onDeleted: _isSavingSchedule
+                          ? null
+                          : () => _removeReopenWindow(w),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: isSuspended && !isLiftedToday
+                  ? const Color(0xFFFEF2F2)
+                  : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isSuspended && !isLiftedToday
+                    ? const Color(0xFFFECACA)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.phone_android_outlined,
+                  size: 16,
+                  color: isSuspended && !isLiftedToday
+                      ? const Color(0xFF991B1B)
+                      : const Color(0xFF475569),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Mobile Banner Preview: $previewText',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isSuspended && !isLiftedToday
+                          ? const Color(0xFF991B1B)
+                          : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _toggleBlock(PerksAccessRecord record) async {
@@ -370,6 +779,8 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 14),
+        _buildGlobalScheduleCard(),
         const SizedBox(height: 14),
         Row(
           children: [

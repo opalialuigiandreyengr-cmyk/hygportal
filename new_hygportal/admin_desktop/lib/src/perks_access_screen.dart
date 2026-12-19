@@ -15,12 +15,14 @@ class PerksAccessScreen extends StatefulWidget {
 class _PerksAccessScreenState extends State<PerksAccessScreen> {
   final TextEditingController _searchController = TextEditingController();
   List<PerksAccessRecord> _records = [];
+  final Set<String> _selectedEmployeeIds = <String>{};
   PerkServiceSettings _serviceSettings = const PerkServiceSettings(
     isSuspended: false,
     reopenWindows: [],
   );
   bool _isLoading = true;
   bool _isSavingSchedule = false;
+  bool _isBulkUpdating = false;
   String? _error;
   String _statusFilter = 'All'; // 'All', 'Blocked', 'Allowed'
 
@@ -229,10 +231,10 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
           : 'Suspension Temporarily Lifted.';
     } else if (windowsSummary.isNotEmpty) {
       previewText =
-          'Service Suspended: Product Charging & Discount is currently suspended and applications are disabled. It will temporarily reopen on $windowsSummary.';
+          'Service On Hold: Product Charging & Discount is currently on hold and applications are disabled. It will temporarily resume on $windowsSummary.';
     } else {
       previewText =
-          'Service Suspended: Product Charging & Discount is currently suspended and applications are disabled until further notice.';
+          'Service On Hold: Product Charging & Discount is currently on hold and applications are disabled until further notice.';
     }
 
     return Container(
@@ -493,7 +495,7 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Lift Perks Block'),
           content: Text(
-            'Restore Perks tab and Apply Discount access for ${record.employeeName}?',
+            'Restore Employee Charge (Credit) access for ${record.employeeName}?',
           ),
           actions: [
             TextButton(
@@ -516,6 +518,14 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
       return;
     }
 
+    final result = await _showBlockReasonDialog(
+      subtitle: '${record.employeeName} (${record.companyName})',
+    );
+    if (result == null) return;
+    await _applyBlockChange(record, isBlocked: true, reason: result);
+  }
+
+  Future<String?> _showBlockReasonDialog({required String subtitle}) async {
     final reasonController = TextEditingController(
       text: PerksAccessService.defaultBannerMessage,
     );
@@ -562,7 +572,7 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
                           ),
                         ),
                         Text(
-                          '${record.employeeName} (${record.companyName})',
+                          subtitle,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontFamily: HygTypography.bodyFontFamily,
@@ -593,7 +603,7 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Shown when the employee taps the Perks tab or Apply Perks button on the mobile Dashboard.',
+                'Shown when the employee selects Employee Charge (Credit) in the mobile Apply Perks screen. Employee Discount (Cash) remains available unless globally suspended.',
                 style: TextStyle(
                   fontFamily: HygTypography.bodyFontFamily,
                   fontSize: 12,
@@ -649,8 +659,127 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
       ),
     );
     reasonController.dispose();
-    if (result == null) return;
-    await _applyBlockChange(record, isBlocked: true, reason: result);
+    return result;
+  }
+
+  void _toggleSelectAll(List<PerksAccessRecord> filtered) {
+    final allSelected = filtered.isNotEmpty &&
+        filtered.every((r) => _selectedEmployeeIds.contains(r.employeeId));
+    setState(() {
+      if (allSelected) {
+        for (final r in filtered) {
+          _selectedEmployeeIds.remove(r.employeeId);
+        }
+      } else {
+        for (final r in filtered) {
+          _selectedEmployeeIds.add(r.employeeId);
+        }
+      }
+    });
+  }
+
+  Future<void> _bulkBlockSelected(List<PerksAccessRecord> toBlock) async {
+    if (toBlock.isEmpty) return;
+    final reason = await _showBlockReasonDialog(
+      subtitle:
+          '${toBlock.length} selected employee${toBlock.length == 1 ? '' : 's'}',
+    );
+    if (reason == null) return;
+    await _applyBulkBlockChange(
+      toBlock,
+      isBlocked: true,
+      reason: reason,
+    );
+  }
+
+  Future<void> _bulkUnblockSelected(List<PerksAccessRecord> toUnblock) async {
+    if (toUnblock.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Lift Perks Block'),
+        content: Text(
+          'Restore Employee Charge (Credit) access for ${toUnblock.length} selected employee${toUnblock.length == 1 ? '' : 's'}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF16A34A),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Lift Block'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _applyBulkBlockChange(
+      toUnblock,
+      isBlocked: false,
+      reason: PerksAccessService.defaultBannerMessage,
+    );
+  }
+
+  Future<void> _applyBulkBlockChange(
+    List<PerksAccessRecord> targets, {
+    required bool isBlocked,
+    required String reason,
+  }) async {
+    if (targets.isEmpty) return;
+    setState(() => _isBulkUpdating = true);
+    final effectiveReason = reason.isNotEmpty
+        ? reason
+        : PerksAccessService.defaultBannerMessage;
+    try {
+      await Future.wait(
+        targets.map(
+          (record) => PerksAccessService.setEmployeeBlocked(
+            employeeId: record.employeeId,
+            isBlocked: isBlocked,
+            reason: isBlocked ? effectiveReason : record.reason,
+            performedBy: widget.session?.username,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      final targetIds = targets.map((r) => r.employeeId).toSet();
+      setState(() {
+        for (var i = 0; i < _records.length; i++) {
+          if (!targetIds.contains(_records[i].employeeId)) continue;
+          _records[i] = _records[i].copyWith(
+            isBlocked: isBlocked,
+            reason: isBlocked ? effectiveReason : _records[i].reason,
+            blockedBy: isBlocked ? widget.session?.username : null,
+            blockedAt: DateTime.now(),
+          );
+        }
+        _selectedEmployeeIds.removeAll(targetIds);
+        _isBulkUpdating = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isBlocked
+                ? 'Blocked ${targets.length} employee${targets.length == 1 ? '' : 's'} from accessing Perks.'
+                : 'Restored Perks access for ${targets.length} employee${targets.length == 1 ? '' : 's'}.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isBulkUpdating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    }
   }
 
   Future<void> _applyBlockChange(
@@ -704,6 +833,17 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
     final filtered = _filteredRecords;
     final blockedCount = _records.where((r) => r.isBlocked).length;
     final allowedCount = _records.length - blockedCount;
+    final allFilteredSelected = filtered.isNotEmpty &&
+        filtered.every((r) => _selectedEmployeeIds.contains(r.employeeId));
+    final anyFilteredSelected =
+        filtered.any((r) => _selectedEmployeeIds.contains(r.employeeId));
+    final selectedRecords = _records
+        .where((r) => _selectedEmployeeIds.contains(r.employeeId))
+        .toList(growable: false);
+    final selectedToBlock =
+        selectedRecords.where((r) => !r.isBlocked).toList(growable: false);
+    final selectedToUnblock =
+        selectedRecords.where((r) => r.isBlocked).toList(growable: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -746,7 +886,7 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
                     ),
                     SizedBox(height: 3),
                     Text(
-                      'Block or restore Goldilocks employees from accessing the mobile Perks tab and Apply Discount screen.',
+                      'Suspend Product Charging & Discount globally, or block specific Goldilocks employees from Employee Charging (Credit).',
                       style: TextStyle(
                         fontFamily: HygTypography.bodyFontFamily,
                         color: Color(0xFF64748B),
@@ -883,14 +1023,132 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Employees (${filtered.length})',
-                          style: const TextStyle(
-                            fontFamily: HygTypography.headingFontFamily,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: HygColors.ink,
-                          ),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              selectedRecords.isEmpty
+                                  ? 'Employees (${filtered.length})'
+                                  : 'Employees (${filtered.length}) • ${selectedRecords.length} selected',
+                              style: const TextStyle(
+                                fontFamily: HygTypography.headingFontFamily,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: HygColors.ink,
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_isBulkUpdating) ...[
+                                  const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                ],
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: HygColors.ink,
+                                    side: const BorderSide(
+                                      color: HygColors.border,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                  onPressed: filtered.isEmpty || _isBulkUpdating
+                                      ? null
+                                      : () => _toggleSelectAll(filtered),
+                                  icon: Icon(
+                                    allFilteredSelected
+                                        ? Icons.deselect
+                                        : Icons.select_all,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    allFilteredSelected
+                                        ? 'Deselect All'
+                                        : 'Select All',
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
+                                if (selectedRecords.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  TextButton(
+                                    onPressed: _isBulkUpdating
+                                        ? null
+                                        : () => setState(
+                                              () => _selectedEmployeeIds.clear(),
+                                            ),
+                                    child: const Text(
+                                      'Clear',
+                                      style: TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                ],
+                                if (selectedToUnblock.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF15803D),
+                                      side: const BorderSide(
+                                        color: Color(0xFF86EFAC),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                    ),
+                                    onPressed: _isBulkUpdating
+                                        ? null
+                                        : () => _bulkUnblockSelected(
+                                              selectedToUnblock,
+                                            ),
+                                    icon: const Icon(
+                                      Icons.lock_open_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      'Lift Block (${selectedToUnblock.length})',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                ],
+                                if (selectedToBlock.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFDC2626),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                    ),
+                                    onPressed: _isBulkUpdating
+                                        ? null
+                                        : () => _bulkBlockSelected(
+                                              selectedToBlock,
+                                            ),
+                                    icon: const Icon(Icons.block, size: 16),
+                                    label: Text(
+                                      'Block Selected (${selectedToBlock.length})',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         Container(
@@ -900,13 +1158,28 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
                             color: HygColors.background,
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Row(
+                          child: Row(
                             children: [
-                              Expanded(flex: 3, child: HeaderLabel('EMPLOYEE')),
-                              Expanded(flex: 2, child: HeaderLabel('COMPANY & DEPT')),
-                              Expanded(flex: 2, child: HeaderLabel('PERKS STATUS')),
-                              Expanded(flex: 3, child: HeaderLabel('HOLD MESSAGE')),
                               SizedBox(
+                                width: 38,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Checkbox(
+                                    tristate: true,
+                                    value: allFilteredSelected
+                                        ? true
+                                        : (anyFilteredSelected ? null : false),
+                                    onChanged: filtered.isEmpty || _isBulkUpdating
+                                        ? null
+                                        : (_) => _toggleSelectAll(filtered),
+                                  ),
+                                ),
+                              ),
+                              const Expanded(flex: 3, child: HeaderLabel('EMPLOYEE')),
+                              const Expanded(flex: 2, child: HeaderLabel('COMPANY & DEPT')),
+                              const Expanded(flex: 2, child: HeaderLabel('PERKS STATUS')),
+                              const Expanded(flex: 3, child: HeaderLabel('HOLD MESSAGE')),
+                              const SizedBox(
                                 width: 136,
                                 child: Align(
                                   alignment: Alignment.centerRight,
@@ -992,18 +1265,43 @@ class _PerksAccessScreenState extends State<PerksAccessScreen> {
   }
 
   Widget _buildRow(PerksAccessRecord rec) {
+    final isSelected = _selectedEmployeeIds.contains(rec.employeeId);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: rec.isBlocked ? const Color(0xFFFFFBFB) : Colors.white,
+        color: isSelected
+            ? const Color(0xFFFEF9C3).withValues(alpha: 0.35)
+            : (rec.isBlocked ? const Color(0xFFFFFBFB) : Colors.white),
         border: Border.all(
-          color: rec.isBlocked ? const Color(0xFFFECACA) : HygColors.border,
+          color: isSelected
+              ? HygColors.goldStrong
+              : (rec.isBlocked ? const Color(0xFFFECACA) : HygColors.border),
         ),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: [
+          SizedBox(
+            width: 38,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Checkbox(
+                value: isSelected,
+                onChanged: _isBulkUpdating
+                    ? null
+                    : (checked) {
+                        setState(() {
+                          if (checked == true) {
+                            _selectedEmployeeIds.add(rec.employeeId);
+                          } else {
+                            _selectedEmployeeIds.remove(rec.employeeId);
+                          }
+                        });
+                      },
+              ),
+            ),
+          ),
           Expanded(
             flex: 3,
             child: Column(

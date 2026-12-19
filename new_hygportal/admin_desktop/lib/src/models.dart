@@ -1360,6 +1360,10 @@ class AdminRequestItem {
         .replaceAll(RegExp(r'\[ProofLoc(?:ation)?:\s*([^\]]+)\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[ProofId:\s*([^\]]+)\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[ProofSource:\s*([^\]]+)\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceTxId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSource:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceReason:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[Break:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[(?:PreApproved|Scheduled)\]\s*', caseSensitive: false), '')
         .replaceAll('[REJECTED]', '')
@@ -1376,6 +1380,22 @@ class AdminRequestItem {
       }
     }
     return cleaned;
+  }
+
+  String? get offsetSourceLabel {
+    final r = reason ?? remarks ?? '';
+    return RegExp(r'\[OffsetSource:\s*([^\]]+)\]', caseSensitive: false)
+        .firstMatch(r)
+        ?.group(1)
+        ?.trim();
+  }
+
+  String? get offsetSourceReason {
+    final r = reason ?? remarks ?? '';
+    return RegExp(r'\[OffsetSourceReason:\s*([^\]]+)\]', caseSensitive: false)
+        .firstMatch(r)
+        ?.group(1)
+        ?.trim();
   }
 
   String? get origHours {
@@ -1711,6 +1731,8 @@ class EsarfEntryItem {
     this.breakTime,
     this.breakFrom,
     this.breakTo,
+    this.offsetSourceLabel,
+    this.offsetSourceReason,
     this.proofs = const [],
   }) : _origHours = origHours,
        _adjustmentReason = adjustmentReason;
@@ -1752,6 +1774,8 @@ class EsarfEntryItem {
   final String? breakTime;
   final String? breakFrom;
   final String? breakTo;
+  final String? offsetSourceLabel;
+  final String? offsetSourceReason;
   final List<RequestProofItem> proofs;
 
   String? get eventName {
@@ -1816,6 +1840,10 @@ class EsarfEntryItem {
         .replaceAll(RegExp(r'\[ProofLoc(?:ation)?:\s*([^\]]+)\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[ProofId:\s*([^\]]+)\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[ProofSource:\s*([^\]]+)\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceTxId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSource:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceReason:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[Break:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[(?:PreApproved|Scheduled)\]\s*', caseSensitive: false), '')
         .replaceAll('[REJECTED]', '')
@@ -1912,6 +1940,15 @@ class EsarfEntryItem {
       }
     }
 
+    final entryOffsetSourceLabel = RegExp(r'\[OffsetSource:\s*([^\]]+)\]', caseSensitive: false)
+        .firstMatch(rawReason)
+        ?.group(1)
+        ?.trim();
+    final entryOffsetSourceReason = RegExp(r'\[OffsetSourceReason:\s*([^\]]+)\]', caseSensitive: false)
+        .firstMatch(rawReason)
+        ?.group(1)
+        ?.trim();
+
     final cleanReason = rawReason
         .replaceAll(RegExp(r'\[Orig(?:inal)?(?:[_\s]*Hours)?:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[Adjustment[_\s]*Reason:\s*[^\]]+\]', caseSensitive: false), '')
@@ -1922,6 +1959,10 @@ class EsarfEntryItem {
         .replaceAll(RegExp(r'\[ProofLoc(?:ation)?:\s*([^\]]+)\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[ProofId:\s*([^\]]+)\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[ProofSource:\s*([^\]]+)\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceTxId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSource:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceReason:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[Break:\s*[^\]]+\]', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[(?:PreApproved|Scheduled)\]\s*', caseSensitive: false), '')
         .replaceAll('[REJECTED]', '')
@@ -1954,6 +1995,8 @@ class EsarfEntryItem {
       breakTime: rowBreakTime,
       breakFrom: rowBreakFrom,
       breakTo: rowBreakTo,
+      offsetSourceLabel: entryOffsetSourceLabel,
+      offsetSourceReason: entryOffsetSourceReason,
       proofs: entryProofs,
     );
   }
@@ -2067,6 +2110,14 @@ class EsarfEntryItem {
 
         final isEntryRejected = fullText.contains('[REJECTED]') || fullText.toLowerCase().contains('status: rejected');
         final isEntryApproved = fullText.contains('[APPROVED]');
+        final entryOffsetSourceLabel = RegExp(r'\[OffsetSource:\s*([^\]]+)\]', caseSensitive: false)
+            .firstMatch(reasonText)
+            ?.group(1)
+            ?.trim();
+        final entryOffsetSourceReason = RegExp(r'\[OffsetSourceReason:\s*([^\]]+)\]', caseSensitive: false)
+            .firstMatch(reasonText)
+            ?.group(1)
+            ?.trim();
         final cleanReasonText = reasonText
             .replaceAll(RegExp(r'\[Orig(?:inal)?(?:[_\s]*Hours)?:\s*[^\]]+\]', caseSensitive: false), '')
             .replaceAll(RegExp(r'\[Adjustment[_\s]*Reason:\s*[^\]]+\]', caseSensitive: false), '')
@@ -2077,6 +2128,10 @@ class EsarfEntryItem {
             .replaceAll(RegExp(r'\[ProofLoc(?:ation)?:\s*([^\]]+)\]', caseSensitive: false), '')
             .replaceAll(RegExp(r'\[ProofId:\s*([^\]]+)\]', caseSensitive: false), '')
             .replaceAll(RegExp(r'\[ProofSource:\s*([^\]]+)\]', caseSensitive: false), '')
+            .replaceAll(RegExp(r'\[OffsetSourceId:\s*[^\]]+\]', caseSensitive: false), '')
+            .replaceAll(RegExp(r'\[OffsetSourceTxId:\s*[^\]]+\]', caseSensitive: false), '')
+            .replaceAll(RegExp(r'\[OffsetSource:\s*[^\]]+\]', caseSensitive: false), '')
+            .replaceAll(RegExp(r'\[OffsetSourceReason:\s*[^\]]+\]', caseSensitive: false), '')
             .replaceAll(RegExp(r'\[Break:\s*[^\]]+\]', caseSensitive: false), '')
             .replaceAll(RegExp(r'\[(?:PreApproved|Scheduled)\]\s*', caseSensitive: false), '')
             .replaceAll('[REJECTED]', '')
@@ -2117,6 +2172,8 @@ class EsarfEntryItem {
             breakTime: entryBreakTime,
             breakFrom: entryBreakFrom,
             breakTo: entryBreakTo,
+            offsetSourceLabel: entryOffsetSourceLabel,
+            offsetSourceReason: entryOffsetSourceReason,
             proofs: effectiveProofs,
           ),
         );

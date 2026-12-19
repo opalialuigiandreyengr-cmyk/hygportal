@@ -3343,7 +3343,14 @@ class _RequestCardRowState extends State<_RequestCardRow> {
   }
 
   Widget _buildReasonCell(String value) {
-    final clean = value.replaceAll(RegExp(r'\[Break:\s*[^\]]+\]', caseSensitive: false), '').trim();
+    final clean = value
+        .replaceAll(RegExp(r'\[Break:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceTxId:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSource:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[OffsetSourceReason:\s*[^\]]+\]', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
     final display = clean.isNotEmpty ? clean : '—';
     return Tooltip(
       message: display,
@@ -6996,6 +7003,14 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
                       onRemove: (proof) => _removeAdminAttachedProof(context, item, proof),
                     ),
                   ],
+                  if ((list[i].offsetSourceLabel != null && list[i].offsetSourceLabel!.isNotEmpty) ||
+                      (list[i].offsetSourceReason != null && list[i].offsetSourceReason!.isNotEmpty)) ...[
+                    const SizedBox(height: 12),
+                    _buildOffsetBasisCard(
+                      list[i].offsetSourceLabel,
+                      list[i].offsetSourceReason,
+                    ),
+                  ],
                   if (item.approvalSummary.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     _buildApprovalTimelineCard(
@@ -7067,6 +7082,16 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
             fallbackProofId: (entry.isGallery || item.isGallery) ? null : (entry.proofId ?? (entry.proofs.isNotEmpty ? null : item.proofId)),
             fallbackProofSource: entry.proofSource ?? item.proofSource,
             onRemove: (proof) => _removeAdminAttachedProof(context, item, proof),
+          ),
+        ],
+
+        // Offset Basis Card (Approved Offset Request / Admin Credit)
+        if (((entry.offsetSourceLabel ?? item.offsetSourceLabel)?.isNotEmpty ?? false) ||
+            ((entry.offsetSourceReason ?? item.offsetSourceReason)?.isNotEmpty ?? false)) ...[
+          const SizedBox(height: 14),
+          _buildOffsetBasisCard(
+            entry.offsetSourceLabel ?? item.offsetSourceLabel,
+            entry.offsetSourceReason ?? item.offsetSourceReason,
           ),
         ],
 
@@ -7255,6 +7280,64 @@ class _RequestDetailModalState extends State<_RequestDetailModal> {
         _DetailGridItem('Break Time', breakTimeVal),
     ];
     return items;
+  }
+
+  Widget _buildOffsetBasisCard(String? label, String? sourceReason) {
+    final safeLabel = (label ?? '').trim();
+    final safeReason = (sourceReason ?? '').trim();
+    if (safeLabel.isEmpty && safeReason.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.schedule_outlined, size: 14, color: Color(0xFF047857)),
+              SizedBox(width: 6),
+              Text(
+                'OFFSET BASIS (APPROVED OFFSET REQUEST)',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF047857),
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ],
+          ),
+          if (safeLabel.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              safeLabel,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF065F46),
+              ),
+            ),
+          ],
+          if (safeReason.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              'Reason: "$safeReason"',
+              style: const TextStyle(
+                fontSize: 12,
+                fontStyle: FontStyle.italic,
+                color: Color(0xFF047857),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildReasonCard(
